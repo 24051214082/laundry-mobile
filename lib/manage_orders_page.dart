@@ -18,6 +18,8 @@ class AdminOrderModel {
   final String orderDate;
   final String pickupMethod;
   final String deliveryMethod;
+  String rawServiceName;
+  int weightOrQty;
   final OrderSummary summary;
   String status;
   String finalPrice;
@@ -32,6 +34,8 @@ class AdminOrderModel {
     required this.orderDate,
     required this.pickupMethod,
     required this.deliveryMethod,
+    required this.rawServiceName,
+    required this.weightOrQty,
     required this.summary,
     required this.status,
     required this.finalPrice,
@@ -54,7 +58,9 @@ class AdminOrderModel {
         (map['delivery_method'] ?? 'Diantar Kurir').toString();
     final String schedule = (map['pickup_schedule'] ?? '-').toString();
     final String address = (map['address'] ?? '-').toString();
-    final String weightOrQty = (map['weight_or_qty'] ?? '').toString();
+    final int parsedWeight = (map['weight_or_qty'] is num)
+        ? (map['weight_or_qty'] as num).round()
+        : int.tryParse((map['weight_or_qty'] ?? '7').toString()) ?? 7;
 
     final String defaultStatus =
         pickup.toLowerCase().contains('antar sendiri')
@@ -87,6 +93,10 @@ class AdminOrderModel {
         status != 'Pesanan Masuk' &&
         status != 'Konfirmasi Harga';
 
+    final String unitLabel = serviceName.toLowerCase().contains('kiloan')
+        ? '$parsedWeight kg'
+        : '1 pcs';
+
     return AdminOrderModel(
       dbId: map['id'].toString(),
       userId: map['user_id']?.toString(),
@@ -95,13 +105,14 @@ class AdminOrderModel {
       orderDate: formattedDate,
       pickupMethod: pickup,
       deliveryMethod: delivery,
+      rawServiceName: serviceName,
+      weightOrQty: serviceName.toLowerCase().contains('kiloan') ? parsedWeight : 1,
       status: status,
       finalPrice: formattedPrice,
       numericPrice: totalInt,
       isPriceLocked: locked,
       summary: OrderSummary(
-        jenisLaundry:
-            weightOrQty.isNotEmpty ? '$serviceName ($weightOrQty)' : serviceName,
+        jenisLaundry: '$serviceName ($unitLabel)',
         kecepatan: speed,
         pengerjaan: treatment,
         deterjen: detergent,
@@ -109,9 +120,11 @@ class AdminOrderModel {
         metode: 'Jemput: $pickup • Kirim: $delivery',
         jadwal: schedule,
         alamat: address,
+        weightOrQty: serviceName.toLowerCase().contains('kiloan') ? parsedWeight : 1,
+        estimatedTotal: totalInt,
         biaya: [
           CostItem('Layanan ($serviceName)', formattedPrice),
-          if (weightOrQty.isNotEmpty) CostItem('Berat / Jumlah', weightOrQty),
+          CostItem('Berat / Jumlah', unitLabel),
         ],
         subtotal: formattedPrice,
       ),
@@ -143,7 +156,21 @@ class _ManageOrdersPageState extends State<ManageOrdersPage> {
   bool _isLoading = true;
   List<AdminOrderModel> _orders = [];
 
-  // Urutan tahap proses di outlet
+  // Cache data harga dari Supabase
+  int _kiloanRatePerKg = 3000;
+  final Map<String, int> _addonPricesByName = {};
+  List _satuanItemsList = [];
+  List _bedCoverSizeList = [
+    {'name': 'Kecil', 'price': 20000},
+    {'name': 'Sedang', 'price': 30000},
+    {'name': 'Besar', 'price': 40000},
+  ];
+  List _bonekaSizeList = [
+    {'name': 'Kecil', 'price': 15000},
+    {'name': 'Sedang', 'price': 20000},
+    {'name': 'Besar', 'price': 30000},
+  ];
+
   final List<String> _mainSequence = [
     'Konfirmasi Harga',
     'Menunggu Pembayaran',
@@ -162,12 +189,90 @@ class _ManageOrdersPageState extends State<ManageOrdersPage> {
       });
     });
     _fetchOrders();
+    _fetchPricingReferences();
   }
 
   @override
   void dispose() {
     _searchController.dispose();
     super.dispose();
+  }
+
+  int _toInt(dynamic val, {int fallback = 0}) {
+    if (val is num) return val.toInt();
+    return int.tryParse((val ?? '').toString()) ?? fallback;
+  }
+
+  Future<void> _fetchPricingReferences() async {
+    try {
+      final results = await Future.wait([
+        _supabase.from('services').select('name, price'),
+        _supabase.from('addons').select('name, price'),
+        _supabase
+            .from('satuan_items')
+            .select('name, price')
+            .order('name', ascending: true),
+        _supabase
+            .from('service_sizes')
+            .select('category, size_name, price, sort_order')
+            .order('sort_order', ascending: true),
+      ]);
+
+      if (!mounted) return;
+
+      // 1. Tarif Kiloan
+      for (final row in List.from(results[0])) {
+        final name = (row['name'] ?? '').toString().toLowerCase();
+        if (name.contains('kiloan')) {
+          final p = _toInt(row['price'], fallback: 3000);
+          if (p > 0) _kiloanRatePerKg = p;
+        }
+      }
+
+      // 2. Harga satuan addons
+      final Map<String, int> addonMap = {};
+      for (final row in List.from(results[1])) {
+        final name = (row['name'] ?? '').toString().trim().toLowerCase();
+        final price = _toInt(row['price']);
+        if (name.isNotEmpty) {
+          addonMap[name] = price;
+        }
+      }
+
+      // 3. Daftar item Satuan
+      final List satuanList = [];
+      for (final row in List.from(results[2])) {
+        final name = (row['name'] ?? '').toString().trim();
+        final price = _toInt(row['price']);
+        if (name.isNotEmpty) {
+          satuanList.add({'name': name, 'price': price});
+        }
+      }
+
+      // 4. Daftar ukuran Bed Cover & Boneka
+      final List bcList = [];
+      final List bnList = [];
+      for (final row in List.from(results[3])) {
+        final cat = (row['category'] ?? '').toString().trim().toLowerCase();
+        final sizeName = (row['size_name'] ?? '').toString().trim();
+        final price = _toInt(row['price']);
+        if (sizeName.isEmpty) continue;
+        if (cat == 'bedcover') {
+          bcList.add({'name': sizeName, 'price': price});
+        } else if (cat == 'boneka') {
+          bnList.add({'name': sizeName, 'price': price});
+        }
+      }
+
+      setState(() {
+        _addonPricesByName
+          ..clear()
+          ..addAll(addonMap);
+        if (satuanList.isNotEmpty) _satuanItemsList = satuanList;
+        if (bcList.isNotEmpty) _bedCoverSizeList = bcList;
+        if (bnList.isNotEmpty) _bonekaSizeList = bnList;
+      });
+    } catch (_) {}
   }
 
   Future<void> _fetchOrders() async {
@@ -312,123 +417,552 @@ class _ManageOrdersPageState extends State<ManageOrdersPage> {
     }
   }
 
+  int _resolveAddonPriceFromDb(
+    String rawLabel, {
+    required int multiplier,
+    required int fallback,
+  }) {
+    final cleaned = rawLabel
+        .replaceAll(RegExp(r'\s*\(.*?\)\s*'), '')
+        .trim()
+        .toLowerCase();
+    final unitPrice = _addonPricesByName[cleaned];
+    if (unitPrice == null) return fallback;
+    return unitPrice * multiplier;
+  }
+
+  List _buildAddonBreakdown(AdminOrderModel order) {
+    final List items = [];
+
+    if (order.summary.kecepatan.toLowerCase() == 'express') {
+      items.add({
+        'label': 'Layanan Express',
+        'amount': 5000,
+      });
+    }
+
+    if (order.rawServiceName.toLowerCase().contains('kiloan') &&
+        order.summary.pengerjaan.toLowerCase().contains('setrika')) {
+      items.add({
+        'label': 'Cuci + Setrika',
+        'amount': 5000,
+      });
+    }
+
+    if (!order.summary.deterjen.toLowerCase().contains('standar')) {
+      final detPrice = _resolveAddonPriceFromDb(
+        order.summary.deterjen,
+        multiplier: 2,
+        fallback: 2000,
+      );
+      items.add({
+        'label': 'Deterjen: ${order.summary.deterjen}',
+        'amount': detPrice,
+      });
+    }
+
+    if (!order.summary.pewangi.toLowerCase().contains('standar')) {
+      final pewPrice = _resolveAddonPriceFromDb(
+        order.summary.pewangi,
+        multiplier: 3,
+        fallback: 3000,
+      );
+      items.add({
+        'label': 'Pewangi: ${order.summary.pewangi}',
+        'amount': pewPrice,
+      });
+    }
+
+    return items;
+  }
+
+  String _detectServiceCategory(String rawServiceName) {
+    final lower = rawServiceName.toLowerCase();
+    if (lower.contains('kiloan')) return 'kiloan';
+    if (lower.contains('bed cover') || lower.contains('bedcover')) {
+      return 'bedcover';
+    }
+    if (lower.contains('boneka')) return 'boneka';
+    return 'satuan';
+  }
+
   void _showConfirmPriceDialog(AdminOrderModel order) {
+    final String category = _detectServiceCategory(order.rawServiceName);
+    final List addonItems = _buildAddonBreakdown(order);
+    final int addonExtra = addonItems.fold<int>(
+      0,
+      (sum, item) => sum + (item['amount'] as int),
+    );
+
+    // State khusus Kiloan
+    int effectiveWeight = order.weightOrQty < 7 ? 7 : order.weightOrQty;
+    double? lastInputWeight = effectiveWeight.toDouble();
+    final TextEditingController weightController = TextEditingController(
+      text: effectiveWeight.toString(),
+    );
+
+    // State khusus Bed Cover & Boneka
+    final List sizeOptions = category == 'bedcover'
+        ? _bedCoverSizeList
+        : (category == 'boneka' ? _bonekaSizeList : []);
+    String selectedSizeName =
+        sizeOptions.isNotEmpty ? sizeOptions.first['name'].toString() : 'Sedang';
+    int selectedSizePrice =
+        sizeOptions.isNotEmpty ? (sizeOptions.first['price'] as int) : 0;
+
+    if (sizeOptions.isNotEmpty) {
+      for (final opt in sizeOptions) {
+        if (order.rawServiceName
+            .toLowerCase()
+            .contains(opt['name'].toString().toLowerCase())) {
+          selectedSizeName = opt['name'].toString();
+          selectedSizePrice = opt['price'] as int;
+          break;
+        }
+      }
+    }
+
+    // State khusus Satuan
+    String selectedSatuanName =
+        order.rawServiceName.replaceFirst(RegExp(r'^Satuan:\s*', caseSensitive: false), '').trim();
+    int selectedSatuanPrice = (order.numericPrice - addonExtra) > 0
+        ? (order.numericPrice - addonExtra)
+        : 0;
+
+    if (category == 'satuan' && _satuanItemsList.isNotEmpty) {
+          Map<String, dynamic>? matched;
+          for (final item in _satuanItemsList) {
+            if (selectedSatuanName
+                .toLowerCase()
+                .contains(item['name'].toString().toLowerCase())) {
+              matched = item;
+              break;
+            }
+          }
+          final selectedItem = matched ?? _satuanItemsList.first;
+          selectedSatuanName = selectedItem['name'].toString();
+          selectedSatuanPrice = selectedItem['price'] as int;
+        }
+
+    int computeBaseSubtotal() {
+      if (category == 'kiloan') return effectiveWeight * _kiloanRatePerKg;
+      if (category == 'bedcover' || category == 'boneka') {
+        return selectedSizePrice;
+      }
+      return selectedSatuanPrice;
+    }
+
     final TextEditingController priceController = TextEditingController(
-        text: order.numericPrice > 0 ? order.numericPrice.toString() : '');
+      text: (computeBaseSubtotal() + addonExtra).toString(),
+    );
 
     showDialog(
       context: context,
       builder: (dialogContext) {
-        return AlertDialog(
-          title: Text(
-            'Konfirmasi Harga (${order.id})',
-            style: GoogleFonts.poppins(
-                fontSize: 14,
-                fontWeight: FontWeight.w700,
-                color: const Color(0xFF1F3A6E)),
-          ),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                'Masukkan harga final (angka saja, misal: 35000). Setelah dikonfirmasi, harga dikunci dan pesanan dilanjutkan ke tahap pembayaran.',
+        return StatefulBuilder(
+          builder: (context, setDialogState) {
+            void syncAutoPrice() {
+              final autoTotal = computeBaseSubtotal() + addonExtra;
+              priceController.text = autoTotal.toString();
+            }
+
+            void onWeightChanged(String val) {
+              final normalized = val.replaceAll(',', '.').trim();
+              final double? parsed = double.tryParse(normalized);
+              if (parsed == null || parsed <= 0) return;
+
+              final int rounded = parsed.round();
+              final int billedKg = rounded < 7 ? 7 : rounded;
+
+              setDialogState(() {
+                lastInputWeight = parsed;
+                effectiveWeight = billedKg;
+                syncAutoPrice();
+              });
+            }
+
+            final int baseSubtotal = computeBaseSubtotal();
+            String baseLineLabel;
+            if (category == 'kiloan') {
+              baseLineLabel = (lastInputWeight != null && lastInputWeight! < 7)
+                  ? 'Kiloan (${lastInputWeight} kg ➔ min. 7 kg × ${AdminOrderModel._formatRupiah(_kiloanRatePerKg)})'
+                  : (lastInputWeight != null &&
+                          lastInputWeight != effectiveWeight.toDouble())
+                      ? 'Kiloan (${lastInputWeight} kg ➔ bulat $effectiveWeight kg × ${AdminOrderModel._formatRupiah(_kiloanRatePerKg)})'
+                      : 'Kiloan ($effectiveWeight kg × ${AdminOrderModel._formatRupiah(_kiloanRatePerKg)})';
+            } else if (category == 'bedcover') {
+              baseLineLabel = 'Bed Cover - $selectedSizeName (1 pcs)';
+            } else if (category == 'boneka') {
+              baseLineLabel = 'Boneka - $selectedSizeName (1 pcs)';
+            } else {
+              baseLineLabel = 'Satuan: $selectedSatuanName (1 pcs)';
+            }
+
+            return AlertDialog(
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(14),
+              ),
+              title: Text(
+                'Konfirmasi & Kunci Harga (${order.id})',
                 style: GoogleFonts.poppins(
-                    fontSize: 11.5, color: Colors.grey.shade700),
-              ),
-              const SizedBox(height: 12),
-              TextField(
-                controller: priceController,
-                keyboardType: TextInputType.number,
-                decoration: InputDecoration(
-                  labelText: 'Harga Final (Rp)',
-                  hintText: 'Contoh: 35000',
-                  labelStyle: GoogleFonts.poppins(fontSize: 12),
-                  border: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(8)),
+                  fontSize: 14,
+                  fontWeight: FontWeight.w700,
+                  color: const Color(0xFF1F3A6E),
                 ),
-                style: GoogleFonts.poppins(fontSize: 13),
               ),
-            ],
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(dialogContext),
-              child: Text('Batal',
-                  style: GoogleFonts.poppins(color: Colors.grey.shade700)),
-            ),
-            ElevatedButton(
-              style: ElevatedButton.styleFrom(
-                  backgroundColor: const Color(0xFF1F3A6E)),
-              onPressed: () async {
-                final digitsOnly =
-                    priceController.text.replaceAll(RegExp(r'[^0-9]'), '');
-                final int parsedPrice = int.tryParse(digitsOnly) ?? 0;
-
-                if (parsedPrice <= 0) {
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    SnackBar(
-                      backgroundColor: Colors.red.shade700,
-                      content: Text(
-                        'Masukkan nominal harga yang valid!',
+              content: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    // 1. KILOAN
+                    if (category == 'kiloan') ...[
+                      Text(
+                        'Tarif ${AdminOrderModel._formatRupiah(_kiloanRatePerKg)}/kg (min. 7 kg). Desimal 0,1–0,4 ke bawah; 0,5+ ke atas.',
                         style: GoogleFonts.poppins(
-                            fontSize: 12, color: Colors.white),
+                          fontSize: 11,
+                          color: Colors.grey.shade700,
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+                      TextField(
+                        controller: weightController,
+                        keyboardType: const TextInputType.numberWithOptions(
+                          decimal: true,
+                        ),
+                        onChanged: onWeightChanged,
+                        decoration: InputDecoration(
+                          labelText: 'Berat Aktual (kg)',
+                          hintText: 'Contoh: 7.4 atau 7.6',
+                          suffixText: 'kg',
+                          labelStyle: GoogleFonts.poppins(fontSize: 12),
+                          border: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(8),
+                          ),
+                        ),
+                        style: GoogleFonts.poppins(fontSize: 13),
+                      ),
+                      const SizedBox(height: 12),
+                    ]
+                    // 2. BED COVER & BONEKA (Admin pilih ukuran)
+                    else if (category == 'bedcover' || category == 'boneka') ...[
+                      Text(
+                        'Pilih Ukuran ${category == 'bedcover' ? 'Bed Cover' : 'Boneka'} (1 pcs):',
+                        style: GoogleFonts.poppins(
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w600,
+                          color: const Color(0xFF1F3A6E),
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 8,
+                        children: sizeOptions.map((opt) {
+                          final String sName = opt['name'].toString();
+                          final int sPrice = opt['price'] as int;
+                          final bool isSelected = sName == selectedSizeName;
+
+                          return ChoiceChip(
+                            label: Text(
+                              '$sName (${AdminOrderModel._formatRupiah(sPrice)})',
+                            ),
+                            selected: isSelected,
+                            selectedColor: const Color(0xFF1F3A6E),
+                            backgroundColor: const Color(0xFFF1F5F9),
+                            labelStyle: GoogleFonts.poppins(
+                              fontSize: 11,
+                              fontWeight: FontWeight.w600,
+                              color: isSelected
+                                  ? Colors.white
+                                  : const Color(0xFF1F3A6E),
+                            ),
+                            onSelected: (selected) {
+                              if (!selected) return;
+                              setDialogState(() {
+                                selectedSizeName = sName;
+                                selectedSizePrice = sPrice;
+                                syncAutoPrice();
+                              });
+                            },
+                          );
+                        }).toList(),
+                      ),
+                      const SizedBox(height: 12),
+                    ]
+                    // 3. LAUNDRY SATUAN (Dari database satuan_items)
+                    else ...[
+                      Text(
+                        'Item Laundry Satuan (1 pcs):',
+                        style: GoogleFonts.poppins(
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w600,
+                          color: const Color(0xFF1F3A6E),
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                      if (_satuanItemsList.isNotEmpty)
+                        DropdownButtonFormField<String>(
+                          value: selectedSatuanName,
+                          isExpanded: true,
+                          decoration: InputDecoration(
+                            contentPadding: const EdgeInsets.symmetric(
+                              horizontal: 12,
+                              vertical: 10,
+                            ),
+                            border: OutlineInputBorder(
+                              borderRadius: BorderRadius.circular(8),
+                            ),
+                          ),
+                          style: GoogleFonts.poppins(
+                            fontSize: 12,
+                            color: const Color(0xFF1F3A6E),
+                          ),
+                          items: _satuanItemsList.map((item) {
+                            final iName = item['name'].toString();
+                            final iPrice = item['price'] as int;
+                            return DropdownMenuItem<String>(
+                              value: iName,
+                              child: Text(
+                                '$iName (${AdminOrderModel._formatRupiah(iPrice)})',
+                              ),
+                            );
+                          }).toList(),
+                          onChanged: (val) {
+                            if (val == null) return;
+                            final found = _satuanItemsList.firstWhere(
+                              (e) => e['name'] == val,
+                            );
+                            setDialogState(() {
+                              selectedSatuanName = val;
+                              selectedSatuanPrice = found['price'] as int;
+                              syncAutoPrice();
+                            });
+                          },
+                        ),
+                      const SizedBox(height: 12),
+                    ],
+
+                    // Kotak Rincian Perhitungan
+                    Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.all(10),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFF0F7FA),
+                        borderRadius: BorderRadius.circular(8),
+                        border: Border.all(color: const Color(0xFFCBD5E1)),
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            'Rincian Perhitungan:',
+                            style: GoogleFonts.poppins(
+                              fontSize: 11,
+                              fontWeight: FontWeight.w700,
+                              color: const Color(0xFF1F3A6E),
+                            ),
+                          ),
+                          const SizedBox(height: 6),
+                          _buildDialogBreakdownRow(
+                            baseLineLabel,
+                            AdminOrderModel._formatRupiah(baseSubtotal),
+                          ),
+                          if (addonItems.isEmpty)
+                            Padding(
+                              padding: const EdgeInsets.only(top: 2),
+                              child: Text(
+                                '• Tanpa tambahan add-on',
+                                style: GoogleFonts.poppins(
+                                  fontSize: 10.5,
+                                  color: Colors.grey.shade600,
+                                ),
+                              ),
+                            )
+                          else
+                            ...addonItems.map(
+                              (item) => _buildDialogBreakdownRow(
+                                item['label'].toString(),
+                                '+${AdminOrderModel._formatRupiah(item['amount'] as int)}',
+                              ),
+                            ),
+                          const Divider(height: 12),
+                          _buildDialogBreakdownRow(
+                            'Total Otomatis',
+                            AdminOrderModel._formatRupiah(
+                              baseSubtotal + addonExtra,
+                            ),
+                            isBold: true,
+                          ),
+                        ],
                       ),
                     ),
-                  );
-                  return;
-                }
 
-                try {
-                  await _supabase.from('orders').update({
-                    'total_price': parsedPrice,
-                    'status': 'Menunggu Pembayaran',
-                  }).eq('id', order.dbId);
-
-                  await _sendStatusNotification(order, 'Menunggu Pembayaran');
-
-                  if (!mounted) return;
-                  Navigator.pop(dialogContext);
-
-                  setState(() {
-                    order.numericPrice = parsedPrice;
-                    order.finalPrice =
-                        AdminOrderModel._formatRupiah(parsedPrice);
-                    order.isPriceLocked = true;
-                    order.status = 'Menunggu Pembayaran';
-                  });
-
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    SnackBar(
-                      backgroundColor: const Color(0xFF16A34A),
-                      duration: const Duration(seconds: 1),
-                      content: Text(
-                        'Harga dikonfirmasi (${order.finalPrice}) dan dikunci.',
-                        style: GoogleFonts.poppins(
-                            fontSize: 12, color: Colors.white),
+                    const SizedBox(height: 12),
+                    TextField(
+                      controller: priceController,
+                      keyboardType: TextInputType.number,
+                      decoration: InputDecoration(
+                        labelText: 'Harga Final (Rp) - Bisa Diedit',
+                        hintText: 'Contoh: 35000',
+                        prefixText: 'Rp ',
+                        labelStyle: GoogleFonts.poppins(fontSize: 12),
+                        border: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(8),
+                        ),
+                      ),
+                      style: GoogleFonts.poppins(
+                        fontSize: 13.5,
+                        fontWeight: FontWeight.w700,
+                        color: const Color(0xFF1F3A6E),
                       ),
                     ),
-                  );
-                } catch (e) {
-                  if (!mounted) return;
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    SnackBar(
-                      backgroundColor: Colors.red.shade700,
-                      content: Text(
-                        'Gagal menyimpan harga: $e',
-                        style: GoogleFonts.poppins(
-                            fontSize: 12, color: Colors.white),
-                      ),
-                    ),
-                  );
-                }
-              },
-              child: Text('Konfirmasi & Kunci Harga',
-                  style: GoogleFonts.poppins(color: Colors.white)),
-            ),
-          ],
+                  ],
+                ),
+              ),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.pop(dialogContext),
+                  child: Text(
+                    'Batal',
+                    style: GoogleFonts.poppins(color: Colors.grey.shade700),
+                  ),
+                ),
+                ElevatedButton(
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: const Color(0xFF1F3A6E),
+                  ),
+                  onPressed: () async {
+                    final digitsOnly =
+                        priceController.text.replaceAll(RegExp(r'[^0-9]'), '');
+                    final int parsedPrice = int.tryParse(digitsOnly) ?? 0;
+
+                    if (parsedPrice <= 0) {
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(
+                          backgroundColor: Colors.red.shade700,
+                          content: Text(
+                            'Masukkan nominal harga yang valid!',
+                            style: GoogleFonts.poppins(
+                              fontSize: 12,
+                              color: Colors.white,
+                            ),
+                          ),
+                        ),
+                      );
+                      return;
+                    }
+
+                    final int updatedWeight =
+                        category == 'kiloan' ? effectiveWeight : 1;
+                    String updatedServiceName = order.rawServiceName;
+                    if (category == 'bedcover') {
+                      updatedServiceName = 'Bed Cover ($selectedSizeName)';
+                    } else if (category == 'boneka') {
+                      updatedServiceName = 'Boneka ($selectedSizeName)';
+                    } else if (category == 'satuan') {
+                      updatedServiceName = 'Satuan: $selectedSatuanName';
+                    }
+
+                    try {
+                      await _supabase.from('orders').update({
+                        'service_name': updatedServiceName,
+                        'weight_or_qty': updatedWeight,
+                        'total_price': parsedPrice,
+                        'status': 'Menunggu Pembayaran',
+                      }).eq('id', order.dbId);
+
+                      await _sendStatusNotification(
+                        order,
+                        'Menunggu Pembayaran',
+                      );
+
+                      if (!mounted) return;
+                      Navigator.pop(dialogContext);
+
+                      setState(() {
+                        order.rawServiceName = updatedServiceName;
+                        order.weightOrQty = updatedWeight;
+                        order.numericPrice = parsedPrice;
+                        order.finalPrice =
+                            AdminOrderModel._formatRupiah(parsedPrice);
+                        order.isPriceLocked = true;
+                        order.status = 'Menunggu Pembayaran';
+                      });
+
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(
+                          backgroundColor: const Color(0xFF16A34A),
+                          duration: const Duration(seconds: 2),
+                          content: Text(
+                            'Tagihan dikonfirmasi (${order.finalPrice}) & siap dibayar customer.',
+                            style: GoogleFonts.poppins(
+                              fontSize: 12,
+                              color: Colors.white,
+                            ),
+                          ),
+                        ),
+                      );
+                    } catch (e) {
+                      if (!mounted) return;
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(
+                          backgroundColor: Colors.red.shade700,
+                          content: Text(
+                            'Gagal menyimpan harga: $e',
+                            style: GoogleFonts.poppins(
+                              fontSize: 12,
+                              color: Colors.white,
+                            ),
+                          ),
+                        ),
+                      );
+                    }
+                  },
+                  child: Text(
+                    'Konfirmasi & Kunci Harga',
+                    style: GoogleFonts.poppins(color: Colors.white),
+                  ),
+                ),
+              ],
+            );
+          },
         );
       },
+    );
+  }
+
+  Widget _buildDialogBreakdownRow(
+    String label,
+    String value, {
+    bool isBold = false,
+  }) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 2),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Expanded(
+            child: Text(
+              label,
+              style: GoogleFonts.poppins(
+                fontSize: 10.5,
+                fontWeight: isBold ? FontWeight.w700 : FontWeight.w400,
+                color: const Color(0xFF1F3A6E),
+              ),
+            ),
+          ),
+          const SizedBox(width: 8),
+          Text(
+            value,
+            style: GoogleFonts.poppins(
+              fontSize: 10.5,
+              fontWeight: isBold ? FontWeight.w700 : FontWeight.w600,
+              color: const Color(0xFF1F3A6E),
+            ),
+          ),
+        ],
+      ),
     );
   }
 
@@ -500,7 +1034,7 @@ class _ManageOrdersPageState extends State<ManageOrdersPage> {
                   ...order.summary.biaya.map((item) => Padding(
                         padding: const EdgeInsets.only(bottom: 2),
                         child: Text(
-                          item.toString(),
+                          '${item.label}: ${item.amount}',
                           style: GoogleFonts.poppins(
                               fontSize: 11, color: Colors.grey.shade700),
                         ),
@@ -560,7 +1094,10 @@ class _ManageOrdersPageState extends State<ManageOrdersPage> {
           IconButton(
             icon: const Icon(Icons.refresh, color: Color(0xFF1F3A6E)),
             tooltip: 'Muat Ulang',
-            onPressed: _fetchOrders,
+            onPressed: () {
+              _fetchOrders();
+              _fetchPricingReferences();
+            },
           ),
         ],
       ),
@@ -638,7 +1175,10 @@ class _ManageOrdersPageState extends State<ManageOrdersPage> {
                     child: CircularProgressIndicator(color: Color(0xFF1F3A6E)),
                   )
                 : RefreshIndicator(
-                    onRefresh: _fetchOrders,
+                    onRefresh: () async {
+                      await _fetchOrders();
+                      await _fetchPricingReferences();
+                    },
                     color: const Color(0xFF1F3A6E),
                     child: _filteredOrders.isEmpty
                         ? ListView(

@@ -18,9 +18,9 @@ class _BookingPageState extends State<BookingPage> {
   bool _isLoadingOptions = true;
 
   // Tarif dasar layanan dari tabel `services` (fallback default jika kosong)
-  int _tarifMinimumKiloan = 20000;
+  int _tarifMinimumKiloan = 21000;
   final Map<dynamic, int> _hargaLayanan = {
-    'Laundry Kiloan': 20000,
+    'Laundry Kiloan': 21000,
     'Laundry Satuan': 15000,
     'Bed Cover': 25000,
     'Boneka': 15000,
@@ -38,7 +38,19 @@ class _BookingPageState extends State<BookingPage> {
     'Jas': 30000,
     'Handuk': 15000,
     'Set Seprei': 25000,
+
   };
+  List _bedCoverOptions = [
+      {'size': 'Kecil', 'price': 20000},
+      {'size': 'Sedang', 'price': 30000},
+      {'size': 'Besar', 'price': 40000},
+    ];
+
+    List _bonekaOptions = [
+      {'size': 'Kecil', 'price': 15000},
+      {'size': 'Sedang', 'price': 20000},
+      {'size': 'Besar', 'price': 30000},
+    ];
 
   // Harga paket takaran add-on:
   // Deterjen = 2 saset/takar per pencucian (Rp2.000)
@@ -125,20 +137,26 @@ class _BookingPageState extends State<BookingPage> {
 
   Future<void> _loadBookingOptionsFromSupabase() async {
     try {
-      final client = Supabase.instance.client;
+        final client = Supabase.instance.client;
 
-      // 1. Ambil layanan dari tabel `services`
-      final servicesData = await client.from('services').select();
-      if (!mounted) return;
+        // 1. Ambil layanan dari tabel `services`
+        final servicesData = await client.from('services').select();
+        if (!mounted) return;
 
-      // 2. Ambil item satuan dari tabel `satuan_items`
-      final satuanData = await client.from('satuan_items').select();
-      if (!mounted) return;
+        // 2. Ambil item satuan dari tabel `satuan_items`
+        final satuanData = await client.from('satuan_items').select();
+        if (!mounted) return;
 
-      // 3. Ambil add-on yang tersedia saja (is_available == true) dari tabel `addons`
-      final addonsData =
-          await client.from('addons').select().eq('is_available', true);
-      if (!mounted) return;
+        // 3. Ambil add-on yang tersedia saja (is_available == true) dari tabel `addons`
+        final addonsData =
+            await client.from('addons').select().eq('is_available', true);
+        if (!mounted) return;
+        // 4. Ambil daftar ukuran Bed Cover & Boneka dari `service_sizes`
+                final sizesData = await client
+                    .from('service_sizes')
+                    .select()
+                    .order('sort_order', ascending: true);
+                if (!mounted) return;
 
       setState(() {
         if (servicesData.isNotEmpty) {
@@ -176,44 +194,76 @@ class _BookingPageState extends State<BookingPage> {
         }
 
         if (addonsData.isNotEmpty) {
-          final deterjenList = [];
-          final pewangiList = [];
+          if (sizesData.isNotEmpty) {
+                    final bedCoverList = [];
+                    final bonekaList = [];
 
-          for (final row in addonsData) {
-            final category =
-                (row['category'] ?? '').toString().trim().toLowerCase();
-            final name = (row['name'] ?? '').toString().trim();
+                    for (final row in sizesData) {
+                      final cat =
+                          (row['category'] ?? '').toString().trim().toLowerCase();
+                      final sizeName = (row['size_name'] ?? '').toString().trim();
+                      final price = _parseIntPrice(row['price'], 0);
+                      if (sizeName.isEmpty) continue;
 
-            if (name.isEmpty) continue;
+                      if (cat == 'bedcover') {
+                        bedCoverList.add({'size': sizeName, 'price': price});
+                      } else if (cat == 'boneka') {
+                        bonekaList.add({'size': sizeName, 'price': price});
+                      }
+                    }
 
-            // Deterjen pakai 2 saset/takar (Rp2.000), Pewangi pakai 3 saset/takar (Rp3.000)
-            if (category == 'deterjen') {
-              deterjenList.add({'name': name, 'price': _hargaPaketDeterjen});
-            } else if (category == 'pewangi') {
-              pewangiList.add({'name': name, 'price': _hargaPaketPewangi});
-            }
-          }
+                    if (bedCoverList.isNotEmpty) _bedCoverOptions = bedCoverList;
+                    if (bonekaList.isNotEmpty) _bonekaOptions = bonekaList;
+                  }
+                  final deterjenList = [];
+                  final pewangiList = [];
 
-          if (deterjenList.isNotEmpty) {
-            _deterjenOptions
-              ..clear()
-              ..addAll(deterjenList);
-            if (_deterjen != 'tanpa' &&
-                !_deterjenOptions.any((item) => item['name'] == _deterjen)) {
-              _deterjen = 'tanpa';
-            }
-          }
+                  for (final row in addonsData) {
+                    final category =
+                    (row['category'] ?? '').toString().trim().toLowerCase();
+                    final name = (row['name'] ?? '').toString().trim();
+                    final unitPrice = _parseIntPrice(row['price'], -1);
 
-          if (pewangiList.isNotEmpty) {
-            _pewangiOptions
-              ..clear()
-              ..addAll(pewangiList);
-            if (_pewangi != 'tanpa' &&
-                !_pewangiOptions.any((item) => item['name'] == _pewangi)) {
-              _pewangi = 'tanpa';
-            }
-          }
-        }
+                    if (name.isEmpty) continue;
+
+                    if (category == 'deterjen') {
+                      final paketPrice =
+                      unitPrice >= 0 ? unitPrice * 2 : _hargaPaketDeterjen;
+                      deterjenList.add({
+                        'name': name,
+                        'price': paketPrice,
+                      });
+                    } else if (category == 'pewangi') {
+                      // Database menyimpan harga satuan 1 pcs, dikali 3 untuk takaran 1x cuci
+                      final paketPrice =
+                      unitPrice >= 0 ? unitPrice * 3 : _hargaPaketPewangi;
+                      pewangiList.add({
+                        'name': name,
+                        'price': paketPrice,
+                      });
+                    }
+                  }
+
+                  if (deterjenList.isNotEmpty) {
+                    _deterjenOptions
+                      ..clear()
+                      ..addAll(deterjenList);
+                    if (_deterjen != 'tanpa' &&
+                        !_deterjenOptions.any((item) => item['name'] == _deterjen)) {
+                      _deterjen = 'tanpa';
+                    }
+                  }
+
+                  if (pewangiList.isNotEmpty) {
+                    _pewangiOptions
+                      ..clear()
+                      ..addAll(pewangiList);
+                    if (_pewangi != 'tanpa' &&
+                        !_pewangiOptions.any((item) => item['name'] == _pewangi)) {
+                      _pewangi = 'tanpa';
+                    }
+                  }
+                }
 
         _isLoadingOptions = false;
       });
@@ -473,29 +523,29 @@ class _BookingPageState extends State<BookingPage> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Row(
-                      children: [
-                        Expanded(
-                          child: _buildPriceInfoCard(
-                            'Kecil',
-                            _isBedCover ? 'Rp20.000' : 'Rp15.000',
-                          ),
-                        ),
-                        const SizedBox(width: 8),
-                        Expanded(
-                          child: _buildPriceInfoCard(
-                            'Sedang',
-                            _isBedCover ? 'Rp30.000' : 'Rp20.000',
-                          ),
-                        ),
-                        const SizedBox(width: 8),
-                        Expanded(
-                          child: _buildPriceInfoCard(
-                            'Besar',
-                            _isBedCover ? 'Rp40.000' : 'Rp30.000',
-                          ),
-                        ),
-                      ],
-                    ),
+                                          children: (_isBedCover ? _bedCoverOptions : _bonekaOptions)
+                                              .asMap()
+                                              .entries
+                                              .map((entry) {
+                                            final idx = entry.key;
+                                            final item = entry.value;
+                                            final listLength = (_isBedCover
+                                                    ? _bedCoverOptions
+                                                    : _bonekaOptions)
+                                                .length;
+                                            return Expanded(
+                                              child: Padding(
+                                                padding: EdgeInsets.only(
+                                                  right: idx < listLength - 1 ? 8 : 0,
+                                                ),
+                                                child: _buildPriceInfoCard(
+                                                  item['size'].toString(),
+                                                  _rupiah(_parseIntPrice(item['price'], 0)),
+                                                ),
+                                              ),
+                                            );
+                                          }).toList(),
+                                        ),
                     const SizedBox(height: 12),
                     Container(
                       padding: const EdgeInsets.all(10),
@@ -705,7 +755,7 @@ class _BookingPageState extends State<BookingPage> {
 
             // ================= 3. Deterjen & Pewangi =================
             _buildSectionHeader('Deterjen & Pewangi Khusus',
-                'Deterjen 2 saset (+Rp2rb) • Pewangi 3 saset (+Rp3rb)'),
+                'Pilih tambahan deterjen (2 saset) atau pewangi (3 saset)'),
             const SizedBox(height: 10),
             Container(
               padding: const EdgeInsets.all(14),
@@ -836,7 +886,7 @@ class _BookingPageState extends State<BookingPage> {
                         const SizedBox(width: 8),
                         Expanded(
                           child: Text(
-                            'Catatan Takaran: Setiap pilihan deterjen sudah termasuk 2 saset (Rp2.000) dan setiap pilihan pewangi sudah termasuk 3 saset (Rp3.000) untuk 1x proses pencucian agar bersih dan wangi maksimal.',
+                            'Catatan Takaran: Setiap pilihan deterjen sudah termasuk 2 saset dan setiap pilihan pewangi sudah termasuk 3 saset untuk 1x proses pencucian agar bersih dan wangi maksimal.',
                             style: GoogleFonts.poppins(
                               fontSize: 10.2,
                               color: const Color(0xFF0C4A6E),

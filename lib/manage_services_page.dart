@@ -23,32 +23,36 @@ class _ManageServicesPageState extends State<ManageServicesPage> {
 
   // 1. Controller Tarif Utama
   final TextEditingController _kiloanController =
-  TextEditingController(text: '3.000');
+      TextEditingController(text: '3.000');
   final TextEditingController _satuanStartController =
-  TextEditingController(text: '15.000');
+      TextEditingController(text: '15.000');
   final TextEditingController _bedCoverController =
-  TextEditingController(text: '25.000');
+      TextEditingController(text: '20.000');
   final TextEditingController _bonekaController =
-  TextEditingController(text: '15.000');
+      TextEditingController(text: '15.000');
 
-  // 2. Sub-item Tarif Laundry Satuan (dari tabel 'satuan_items')
+  // 2. Sub-item Tarif (Satuan, Bed Cover Ukuran, Boneka Ukuran)
   List _satuanItems = [];
+  List _bedCoverSizes = [];
+  List _bonekaSizes = [];
 
   // 3. Pengaturan Tambahan Umum
   final TextEditingController _tarifMinKiloanController =
-  TextEditingController(text: '20.000');
+      TextEditingController(text: '21.000');
   final TextEditingController _minBeratKiloanController =
-  TextEditingController(text: '7');
+      TextEditingController(text: '7');
   final TextEditingController _expressController =
-  TextEditingController(text: '5.000');
+      TextEditingController(text: '5.000');
   final TextEditingController _setrikaController =
-  TextEditingController(text: '5.000');
+      TextEditingController(text: '5.000');
 
   // 4. Daftar Varian Deterjen & Pewangi (dari tabel 'addons')
-  List _deterjenList = [];
+   List _deterjenList = [];
   List _pewangiList = [];
 
   bool _isSatuanExpanded = false;
+  bool _isBedCoverExpanded = false;
+  bool _isBonekaExpanded = false;
 
   @override
   void initState() {
@@ -56,16 +60,14 @@ class _ManageServicesPageState extends State<ManageServicesPage> {
     _loadAllData();
   }
 
-  // Format angka integer ke teks bertitik (misal 15000 -> 15.000)
   String _formatThousands(dynamic value) {
     final int numVal = int.tryParse(value.toString()) ?? 0;
     return numVal.toString().replaceAllMapped(
-      RegExp(r'(\d{1,3})(?=(\d{3})+(?!\d))'),
+          RegExp(r'(\d{1,3})(?=(\d{3})+(?!\d))'),
           (Match m) => '${m[1]}.',
-    );
+        );
   }
 
-  // Ubah teks bertitik kembali ke integer database (misal '15.000' -> 15000)
   int _parsePriceToInt(String formatted, {int fallback = 0}) {
     final digitsOnly = formatted.replaceAll(RegExp(r'[^0-9]'), '');
     return int.tryParse(digitsOnly) ?? fallback;
@@ -84,6 +86,10 @@ class _ManageServicesPageState extends State<ManageServicesPage> {
             .from('addons')
             .select('id, category, name, price, is_available')
             .order('name', ascending: true),
+        _supabase
+            .from('service_sizes')
+            .select('id, category, size_name, price, sort_order')
+            .order('sort_order', ascending: true),
       ]);
 
       if (!mounted) return;
@@ -126,7 +132,7 @@ class _ManageServicesPageState extends State<ManageServicesPage> {
 
       for (final row in addonsData) {
         final category = (row['category'] ?? '').toString().toLowerCase();
-        final mappedItem = {
+        final mappedItem = <String, dynamic>{
           'id': row['id'].toString(),
           'name': (row['name'] ?? '').toString(),
           'price': _formatThousands(row['price']),
@@ -139,10 +145,31 @@ class _ManageServicesPageState extends State<ManageServicesPage> {
         }
       }
 
+      // 4. Mapping Ukuran Bed Cover & Boneka
+      final sizesData = List.from(results[3]);
+      final List bedCoverSizes = [];
+      final List bonekaSizes = [];
+
+      for (final row in sizesData) {
+        final cat = (row['category'] ?? '').toString().toLowerCase();
+        final mappedSize = <String, dynamic>{
+          'id': row['id'].toString(),
+          'name': (row['size_name'] ?? '').toString(),
+          'price': _formatThousands(row['price']),
+        };
+        if (cat == 'bedcover') {
+          bedCoverSizes.add(mappedSize);
+        } else if (cat == 'boneka') {
+          bonekaSizes.add(mappedSize);
+        }
+      }
+
       setState(() {
         _satuanItems = satuanData;
         _deterjenList = deterjen;
         _pewangiList = pewangi;
+        _bedCoverSizes = bedCoverSizes;
+        _bonekaSizes = bonekaSizes;
         _isLoading = false;
       });
     } catch (e) {
@@ -158,7 +185,7 @@ class _ManageServicesPageState extends State<ManageServicesPage> {
       SnackBar(
         behavior: SnackBarBehavior.floating,
         backgroundColor:
-        isError ? const Color(0xFFEF4444) : const Color(0xFF1B4E6C),
+            isError ? const Color(0xFFEF4444) : const Color(0xFF1B4E6C),
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
         content: Text(
           message,
@@ -181,7 +208,6 @@ class _ManageServicesPageState extends State<ManageServicesPage> {
     super.dispose();
   }
 
-  // ==================== DIALOG KONFIRMASI HAPUS ====================
   void _confirmDelete({
     required String itemName,
     required String categoryLabel,
@@ -252,6 +278,177 @@ class _ManageServicesPageState extends State<ManageServicesPage> {
     );
   }
 
+  // ==================== DIALOG TAMBAH & EDIT UKURAN (BED COVER / BONEKA) ====================
+  void _showSizeItemDialog({
+    required String category, // 'bedcover' atau 'boneka'
+    int? editIndex,
+  }) {
+    final bool isBedCover = category == 'bedcover';
+    final targetList = isBedCover ? _bedCoverSizes : _bonekaSizes;
+    final bool isEdit = editIndex != null;
+
+    final nameController = TextEditingController(
+      text: isEdit ? targetList[editIndex]['name'] : '',
+    );
+    final priceController = TextEditingController(
+      text: isEdit
+          ? targetList[editIndex]['price']
+          : (isBedCover ? '20.000' : '15.000'),
+    );
+
+    showDialog(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        backgroundColor: Colors.white,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+        title: Text(
+          isEdit
+              ? 'Edit Ukuran ${isBedCover ? "Bed Cover" : "Boneka"}'
+              : 'Tambah Ukuran ${isBedCover ? "Bed Cover" : "Boneka"}',
+          style: GoogleFonts.poppins(
+            fontSize: 16,
+            fontWeight: FontWeight.w700,
+            color: const Color(0xFF1B4E6C),
+          ),
+        ),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              'Nama Ukuran',
+              style: GoogleFonts.poppins(
+                fontSize: 11.5,
+                fontWeight: FontWeight.w600,
+                color: const Color(0xFF64748B),
+              ),
+            ),
+            const SizedBox(height: 6),
+            TextField(
+              controller: nameController,
+              textCapitalization: TextCapitalization.words,
+              style: GoogleFonts.poppins(fontSize: 13),
+              decoration: InputDecoration(
+                hintText: 'Contoh: Kecil / Sedang / Besar / Jumbo',
+                hintStyle: GoogleFonts.poppins(
+                  fontSize: 12,
+                  color: const Color(0xFF94A3B8),
+                ),
+                contentPadding:
+                    const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(12),
+                ),
+              ),
+            ),
+            const SizedBox(height: 14),
+            Text(
+              'Tarif Ukuran (Rp / pcs)',
+              style: GoogleFonts.poppins(
+                fontSize: 11.5,
+                fontWeight: FontWeight.w600,
+                color: const Color(0xFF64748B),
+              ),
+            ),
+            const SizedBox(height: 6),
+            TextField(
+              controller: priceController,
+              keyboardType: TextInputType.number,
+              inputFormatters: [
+                FilteringTextInputFormatter.allow(RegExp(r'[0-9.]')),
+              ],
+              style: GoogleFonts.poppins(fontSize: 13),
+              decoration: InputDecoration(
+                prefixText: 'Rp ',
+                contentPadding:
+                    const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(12),
+                ),
+              ),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext),
+            child: Text(
+              'Batal',
+              style: GoogleFonts.poppins(
+                fontWeight: FontWeight.w600,
+                color: const Color(0xFF64748B),
+              ),
+            ),
+          ),
+          ElevatedButton(
+            onPressed: () async {
+              final sizeName = nameController.text.trim();
+              final int priceInt =
+                  _parsePriceToInt(priceController.text, fallback: 20000);
+              final formattedPrice = _formatThousands(priceInt);
+
+              if (sizeName.isEmpty) return;
+              Navigator.pop(dialogContext);
+
+              try {
+                if (isEdit) {
+                  final id = targetList[editIndex]['id'];
+                  await _supabase.from('service_sizes').update({
+                    'size_name': sizeName,
+                    'price': priceInt,
+                  }).eq('id', id);
+
+                  if (!mounted) return;
+                  setState(() {
+                    targetList[editIndex]['name'] = sizeName;
+                    targetList[editIndex]['price'] = formattedPrice;
+                  });
+                  _showSnackBar('Ukuran "$sizeName" berhasil diperbarui');
+                } else {
+                  final inserted = await _supabase
+                      .from('service_sizes')
+                      .insert({
+                        'category': category,
+                        'size_name': sizeName,
+                        'price': priceInt,
+                        'sort_order': targetList.length + 1,
+                      })
+                      .select()
+                      .single();
+
+                  if (!mounted) return;
+                  setState(() {
+                    targetList.add({
+                      'id': inserted['id'].toString(),
+                      'name': sizeName,
+                      'price': formattedPrice,
+                    });
+                  });
+                  _showSnackBar('Ukuran "$sizeName" berhasil ditambahkan');
+                }
+              } catch (e) {
+                _showSnackBar('Gagal menyimpan ukuran: $e', isError: true);
+              }
+            },
+            style: ElevatedButton.styleFrom(
+              backgroundColor: const Color(0xFF338CA8),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(12),
+              ),
+            ),
+            child: Text(
+              isEdit ? 'Simpan' : 'Tambah',
+              style: GoogleFonts.poppins(
+                fontWeight: FontWeight.w600,
+                color: Colors.white,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   // ==================== DIALOG TAMBAH & EDIT ITEM SATUAN ====================
   void _showSatuanItemDialog({int? editIndex}) {
     final bool isEdit = editIndex != null;
@@ -299,7 +496,7 @@ class _ManageServicesPageState extends State<ManageServicesPage> {
                   color: const Color(0xFF94A3B8),
                 ),
                 contentPadding:
-                const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                    const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
                 border: OutlineInputBorder(
                   borderRadius: BorderRadius.circular(12),
                 ),
@@ -325,7 +522,7 @@ class _ManageServicesPageState extends State<ManageServicesPage> {
               decoration: InputDecoration(
                 prefixText: 'Rp ',
                 contentPadding:
-                const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                    const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
                 border: OutlineInputBorder(
                   borderRadius: BorderRadius.circular(12),
                 ),
@@ -348,7 +545,7 @@ class _ManageServicesPageState extends State<ManageServicesPage> {
             onPressed: () async {
               final name = nameController.text.trim();
               final int priceInt =
-              _parsePriceToInt(priceController.text, fallback: 15000);
+                  _parsePriceToInt(priceController.text, fallback: 15000);
               final formattedPrice = _formatThousands(priceInt);
 
               if (name.isEmpty) return;
@@ -372,9 +569,9 @@ class _ManageServicesPageState extends State<ManageServicesPage> {
                   final inserted = await _supabase
                       .from('satuan_items')
                       .insert({
-                    'name': name,
-                    'price': priceInt,
-                  })
+                        'name': name,
+                        'price': priceInt,
+                      })
                       .select()
                       .single();
 
@@ -436,8 +633,8 @@ class _ManageServicesPageState extends State<ManageServicesPage> {
           isEdit
               ? (isDeterjen ? 'Edit Varian Deterjen' : 'Edit Varian Pewangi')
               : (isDeterjen
-              ? 'Tambah Varian Deterjen'
-              : 'Tambah Varian Pewangi'),
+                  ? 'Tambah Varian Deterjen'
+                  : 'Tambah Varian Pewangi'),
           style: GoogleFonts.poppins(
             fontSize: 16,
             fontWeight: FontWeight.w700,
@@ -472,7 +669,7 @@ class _ManageServicesPageState extends State<ManageServicesPage> {
                   color: const Color(0xFF94A3B8),
                 ),
                 contentPadding:
-                const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                    const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
                 border: OutlineInputBorder(
                   borderRadius: BorderRadius.circular(12),
                 ),
@@ -480,7 +677,7 @@ class _ManageServicesPageState extends State<ManageServicesPage> {
             ),
             const SizedBox(height: 14),
             Text(
-              'Biaya Tambahan (Rp)',
+              'Harga Satuan per 1 pcs (Rp)',
               style: GoogleFonts.poppins(
                 fontSize: 11.5,
                 fontWeight: FontWeight.w600,
@@ -498,7 +695,7 @@ class _ManageServicesPageState extends State<ManageServicesPage> {
               decoration: InputDecoration(
                 prefixText: 'Rp ',
                 contentPadding:
-                const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                    const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
                 border: OutlineInputBorder(
                   borderRadius: BorderRadius.circular(12),
                 ),
@@ -521,7 +718,7 @@ class _ManageServicesPageState extends State<ManageServicesPage> {
             onPressed: () async {
               final name = nameController.text.trim();
               final int priceInt =
-              _parsePriceToInt(priceController.text, fallback: 1000);
+                  _parsePriceToInt(priceController.text, fallback: 1000);
               final formattedPrice = _formatThousands(priceInt);
 
               if (name.isEmpty) return;
@@ -545,11 +742,11 @@ class _ManageServicesPageState extends State<ManageServicesPage> {
                   final inserted = await _supabase
                       .from('addons')
                       .insert({
-                    'category': categoryValue,
-                    'name': name,
-                    'price': priceInt,
-                    'is_available': true,
-                  })
+                        'category': categoryValue,
+                        'name': name,
+                        'price': priceInt,
+                        'is_available': true,
+                      })
                       .select()
                       .single();
 
@@ -587,13 +784,12 @@ class _ManageServicesPageState extends State<ManageServicesPage> {
     );
   }
 
-  // Simpan pembaruan tarif utama layanan ke tabel 'services'
   Future<void> _saveChanges() async {
     FocusScope.of(context).unfocus();
     setState(() => _isSaving = true);
 
     try {
-      final List updates = [];
+      final List<Future> updates = [];
 
       if (_kiloanId != null) {
         updates.add(_supabase.from('services').update({
@@ -604,13 +800,13 @@ class _ManageServicesPageState extends State<ManageServicesPage> {
       if (_satuanId != null) {
         updates.add(_supabase.from('services').update({
           'price':
-          _parsePriceToInt(_satuanStartController.text, fallback: 15000),
+              _parsePriceToInt(_satuanStartController.text, fallback: 15000),
         }).eq('id', _satuanId!));
       }
 
       if (_bedCoverId != null) {
         updates.add(_supabase.from('services').update({
-          'price': _parsePriceToInt(_bedCoverController.text, fallback: 25000),
+          'price': _parsePriceToInt(_bedCoverController.text, fallback: 20000),
         }).eq('id', _bedCoverId!));
       }
 
@@ -621,7 +817,7 @@ class _ManageServicesPageState extends State<ManageServicesPage> {
       }
 
       if (updates.isNotEmpty) {
-        await Future.wait(updates.cast<Future>());
+        await Future.wait(updates);
       }
 
       if (!mounted) return;
@@ -637,6 +833,8 @@ class _ManageServicesPageState extends State<ManageServicesPage> {
   @override
   Widget build(BuildContext context) {
     final int jumlahItemSatuan = _satuanItems.length;
+    final int jumlahBedCoverSizes = _bedCoverSizes.length;
+    final int jumlahBonekaSizes = _bonekaSizes.length;
 
     return GestureDetector(
       onTap: () => FocusScope.of(context).unfocus(),
@@ -695,7 +893,7 @@ class _ManageServicesPageState extends State<ManageServicesPage> {
                                       ),
                                     ),
                                     Text(
-                                      'Kelola tarif, stok varian, dan jenis layanan',
+                                      'Kelola tarif, stok varian, dan ukuran layanan',
                                       style: GoogleFonts.poppins(
                                         fontSize: 11,
                                         color: const Color(0xFF2E637E),
@@ -812,254 +1010,130 @@ class _ManageServicesPageState extends State<ManageServicesPage> {
                                 ),
                                 const Divider(
                                     height: 22, color: Color(0xFFF1F5F9)),
+
+                                // --- LAUNDRY SATUAN ---
                                 _buildServiceRateRow(
                                   icon: Icons.checkroom_rounded,
                                   title: 'Laundry Satuan',
                                   subtitle:
-                                  'Start from ($jumlahItemSatuan jenis item)',
+                                      'Start from ($jumlahItemSatuan jenis item)',
                                   controller: _satuanStartController,
                                   unit: 'Rp / pcs',
                                 ),
-                                Align(
-                                  alignment: Alignment.centerRight,
-                                  child: TextButton.icon(
-                                    onPressed: () {
-                                      setState(() {
-                                        _isSatuanExpanded = !_isSatuanExpanded;
-                                      });
-                                    },
-                                    icon: Icon(
-                                      _isSatuanExpanded
-                                          ? Icons.keyboard_arrow_up_rounded
-                                          : Icons.keyboard_arrow_down_rounded,
-                                      size: 18,
-                                      color: const Color(0xFF338CA8),
-                                    ),
-                                    label: Text(
-                                      _isSatuanExpanded
-                                          ? 'Sembunyikan Rincian Item Satuan'
-                                          : 'Kelola Item Satuan ($jumlahItemSatuan)',
-                                      style: GoogleFonts.poppins(
-                                        fontSize: 11,
-                                        fontWeight: FontWeight.w600,
-                                        color: const Color(0xFF338CA8),
-                                      ),
-                                    ),
-                                  ),
+                                _buildExpandToggleButton(
+                                  isExpanded: _isSatuanExpanded,
+                                  collapsedText:
+                                      'Kelola Item Satuan ($jumlahItemSatuan)',
+                                  expandedText:
+                                      'Sembunyikan Rincian Item Satuan',
+                                  onPressed: () {
+                                    setState(() {
+                                      _isSatuanExpanded = !_isSatuanExpanded;
+                                    });
+                                  },
                                 ),
-                                if (_isSatuanExpanded) ...[
-                                  Container(
-                                    padding: const EdgeInsets.all(12),
-                                    margin: const EdgeInsets.only(bottom: 8),
-                                    decoration: BoxDecoration(
-                                      color: const Color(0xFFF8FAFC),
-                                      borderRadius: BorderRadius.circular(14),
-                                      border: Border.all(
-                                        color: const Color(0xFFE2E8F0),
-                                      ),
-                                    ),
-                                    child: Column(
-                                      children: [
-                                        Row(
-                                          mainAxisAlignment:
-                                          MainAxisAlignment.spaceBetween,
-                                          children: [
-                                            Text(
-                                              'Daftar Pakaian Satuan',
-                                              style: GoogleFonts.poppins(
-                                                fontSize: 11.5,
-                                                fontWeight: FontWeight.w700,
-                                                color: const Color(0xFF1B4E6C),
-                                              ),
-                                            ),
-                                            TextButton.icon(
-                                              onPressed: () =>
-                                                  _showSatuanItemDialog(),
-                                              style: TextButton.styleFrom(
-                                                backgroundColor:
-                                                const Color(0xFFD6EFFB),
-                                                padding:
-                                                const EdgeInsets.symmetric(
-                                                  horizontal: 10,
-                                                  vertical: 4,
-                                                ),
-                                                minimumSize: Size.zero,
-                                                tapTargetSize:
-                                                MaterialTapTargetSize
-                                                    .shrinkWrap,
-                                                shape: RoundedRectangleBorder(
-                                                  borderRadius:
-                                                  BorderRadius.circular(16),
-                                                ),
-                                              ),
-                                              icon: const Icon(
-                                                Icons.add_rounded,
-                                                size: 15,
-                                                color: Color(0xFF1B4E6C),
-                                              ),
-                                              label: Text(
-                                                'Tambah Item',
-                                                style: GoogleFonts.poppins(
-                                                  fontSize: 10.5,
-                                                  fontWeight: FontWeight.w700,
-                                                  color:
-                                                  const Color(0xFF1B4E6C),
-                                                ),
-                                              ),
-                                            ),
-                                          ],
-                                        ),
-                                        const Divider(
-                                          height: 16,
-                                          color: Color(0xFFE2E8F0),
-                                        ),
-                                        if (_satuanItems.isEmpty)
-                                          Padding(
-                                            padding: const EdgeInsets.symmetric(
-                                              vertical: 10,
-                                            ),
-                                            child: Text(
-                                              'Belum ada item pakaian satuan',
-                                              style: GoogleFonts.poppins(
-                                                fontSize: 11.5,
-                                                color: const Color(0xFF94A3B8),
-                                              ),
-                                            ),
-                                          )
-                                        else
-                                          ListView.separated(
-                                            shrinkWrap: true,
-                                            physics:
-                                            const NeverScrollableScrollPhysics(),
-                                            itemCount: _satuanItems.length,
-                                            separatorBuilder: (_, __) =>
-                                            const Divider(
-                                              height: 14,
-                                              color: Color(0xFFE2E8F0),
-                                            ),
-                                            itemBuilder: (context, index) {
-                                              final item = _satuanItems[index];
-                                              return Row(
-                                                children: [
-                                                  Expanded(
-                                                    child: Column(
-                                                      crossAxisAlignment:
-                                                      CrossAxisAlignment
-                                                          .start,
-                                                      children: [
-                                                        Text(
-                                                          item['name'],
-                                                          style: GoogleFonts
-                                                              .poppins(
-                                                            fontSize: 12.5,
-                                                            fontWeight:
-                                                            FontWeight.w600,
-                                                            color: const Color(
-                                                                0xFF1E293B),
-                                                          ),
-                                                        ),
-                                                        Text(
-                                                          'Mulai Rp ${item['price']} / pcs',
-                                                          style: GoogleFonts
-                                                              .poppins(
-                                                            fontSize: 10.5,
-                                                            color: const Color(
-                                                                0xFF64748B),
-                                                          ),
-                                                        ),
-                                                      ],
-                                                    ),
-                                                  ),
-                                                  // Tombol Edit Nama & Harga
-                                                  IconButton(
-                                                    onPressed: () =>
-                                                        _showSatuanItemDialog(
-                                                          editIndex: index,
-                                                        ),
-                                                    icon: const Icon(
-                                                      Icons.edit_outlined,
-                                                      size: 19,
-                                                      color: Color(0xFF338CA8),
-                                                    ),
-                                                    padding: EdgeInsets.zero,
-                                                    constraints:
-                                                    const BoxConstraints(),
-                                                  ),
-                                                  const SizedBox(width: 12),
-                                                  // Tombol Hapus dari Supabase
-                                                  IconButton(
-                                                    onPressed: () =>
-                                                        _confirmDelete(
-                                                          itemName: item['name'],
-                                                          categoryLabel:
-                                                          'Pakaian Satuan',
-                                                          onConfirm: () async {
-                                                            try {
-                                                              await _supabase
-                                                                  .from(
-                                                                  'satuan_items')
-                                                                  .delete()
-                                                                  .eq('id',
-                                                                  item['id']);
-
-                                                              if (!mounted) return;
-                                                              setState(() {
-                                                                _satuanItems
-                                                                    .removeAt(
-                                                                    index);
-                                                              });
-                                                              _showSnackBar(
-                                                                  '"${item['name']}" berhasil dihapus');
-                                                            } catch (e) {
-                                                              _showSnackBar(
-                                                                  'Gagal menghapus: $e',
-                                                                  isError: true);
-                                                            }
-                                                          },
-                                                        ),
-                                                    icon: const Icon(
-                                                      Icons
-                                                          .delete_outline_rounded,
-                                                      size: 19,
-                                                      color: Color(0xFFEF4444),
-                                                    ),
-                                                    padding: EdgeInsets.zero,
-                                                    constraints:
-                                                    const BoxConstraints(),
-                                                  ),
-                                                ],
-                                              );
-                                            },
-                                          ),
-                                      ],
-                                    ),
+                                if (_isSatuanExpanded)
+                                  _buildSubItemsPanel(
+                                    headerTitle: 'Daftar Pakaian Satuan',
+                                    addButtonText: 'Tambah Item',
+                                    emptyText: 'Belum ada item pakaian satuan',
+                                    subtitlePrefix: 'Mulai Rp ',
+                                    items: _satuanItems,
+                                    categoryLabel: 'Pakaian Satuan',
+                                    tableName: 'satuan_items',
+                                    onAdd: () => _showSatuanItemDialog(),
+                                    onEdit: (idx) =>
+                                        _showSatuanItemDialog(editIndex: idx),
                                   ),
-                                ],
+
                                 const Divider(
                                     height: 22, color: Color(0xFFF1F5F9)),
+
+                                // --- BED COVER ---
                                 _buildServiceRateRow(
                                   icon: Icons.bed_rounded,
                                   title: 'Bed Cover',
-                                  subtitle: 'Start from per item',
+                                  subtitle:
+                                      'Start from ($jumlahBedCoverSizes ukuran)',
                                   controller: _bedCoverController,
                                   unit: 'Rp / pcs',
                                 ),
+                                _buildExpandToggleButton(
+                                  isExpanded: _isBedCoverExpanded,
+                                  collapsedText:
+                                      'Kelola Ukuran Bed Cover ($jumlahBedCoverSizes)',
+                                  expandedText:
+                                      'Sembunyikan Ukuran Bed Cover',
+                                  onPressed: () {
+                                    setState(() {
+                                      _isBedCoverExpanded =
+                                          !_isBedCoverExpanded;
+                                    });
+                                  },
+                                ),
+                                if (_isBedCoverExpanded)
+                                  _buildSubItemsPanel(
+                                    headerTitle: 'Daftar Ukuran Bed Cover',
+                                    addButtonText: 'Tambah Ukuran',
+                                    emptyText: 'Belum ada ukuran Bed Cover',
+                                    subtitlePrefix: 'Tarif Rp ',
+                                    items: _bedCoverSizes,
+                                    categoryLabel: 'Ukuran Bed Cover',
+                                    tableName: 'service_sizes',
+                                    onAdd: () => _showSizeItemDialog(
+                                        category: 'bedcover'),
+                                    onEdit: (idx) => _showSizeItemDialog(
+                                      category: 'bedcover',
+                                      editIndex: idx,
+                                    ),
+                                  ),
+
                                 const Divider(
                                     height: 22, color: Color(0xFFF1F5F9)),
+
+                                // --- BONEKA ---
                                 _buildServiceRateRow(
                                   icon: Icons.pets_rounded,
                                   title: 'Boneka',
-                                  subtitle: 'Khusus Cuci Saja',
+                                  subtitle:
+                                      'Khusus Cuci Saja ($jumlahBonekaSizes ukuran)',
                                   controller: _bonekaController,
                                   unit: 'Rp / pcs',
                                 ),
+                                _buildExpandToggleButton(
+                                  isExpanded: _isBonekaExpanded,
+                                  collapsedText:
+                                      'Kelola Ukuran Boneka ($jumlahBonekaSizes)',
+                                  expandedText: 'Sembunyikan Ukuran Boneka',
+                                  onPressed: () {
+                                    setState(() {
+                                      _isBonekaExpanded = !_isBonekaExpanded;
+                                    });
+                                  },
+                                ),
+                                if (_isBonekaExpanded)
+                                  _buildSubItemsPanel(
+                                    headerTitle: 'Daftar Ukuran Boneka',
+                                    addButtonText: 'Tambah Ukuran',
+                                    emptyText: 'Belum ada ukuran Boneka',
+                                    subtitlePrefix: 'Tarif Rp ',
+                                    items: _bonekaSizes,
+                                    categoryLabel: 'Ukuran Boneka',
+                                    tableName: 'service_sizes',
+                                    onAdd: () =>
+                                        _showSizeItemDialog(category: 'boneka'),
+                                    onEdit: (idx) => _showSizeItemDialog(
+                                      category: 'boneka',
+                                      editIndex: idx,
+                                    ),
+                                  ),
                               ],
                             ),
                           ),
 
                           const SizedBox(height: 24),
 
-                          // ================= 3. Varian Deterjen & Pewangi (CRUD + Stok) =================
+                          // ================= 3. Varian Deterjen & Pewangi =================
                           Row(
                             mainAxisAlignment: MainAxisAlignment.spaceBetween,
                             children: [
@@ -1081,8 +1155,6 @@ class _ManageServicesPageState extends State<ManageServicesPage> {
                             ],
                           ),
                           const SizedBox(height: 12),
-
-                          // Card Pilihan Deterjen
                           _buildVariantCard(
                             title: 'Pilihan Deterjen',
                             categoryLabel: 'Varian Deterjen',
@@ -1095,10 +1167,7 @@ class _ManageServicesPageState extends State<ManageServicesPage> {
                               editIndex: index,
                             ),
                           ),
-
                           const SizedBox(height: 14),
-
-                          // Card Pilihan Pewangi
                           _buildVariantCard(
                             title: 'Pilihan Pewangi',
                             categoryLabel: 'Varian Pewangi',
@@ -1161,7 +1230,7 @@ class _ManageServicesPageState extends State<ManageServicesPage> {
                                 _buildAdditionalSettingRow(
                                   title: 'Tarif Minimum Kiloan',
                                   subtitle:
-                                  'Paket minimum (${_minBeratKiloanController.text} kg)',
+                                      'Paket minimum (${_minBeratKiloanController.text} kg)',
                                   controller: _tarifMinKiloanController,
                                   unit: 'Rp',
                                 ),
@@ -1201,21 +1270,21 @@ class _ManageServicesPageState extends State<ManageServicesPage> {
                               ),
                               child: _isSaving
                                   ? const SizedBox(
-                                width: 22,
-                                height: 22,
-                                child: CircularProgressIndicator(
-                                  color: Colors.white,
-                                  strokeWidth: 2.5,
-                                ),
-                              )
+                                      width: 22,
+                                      height: 22,
+                                      child: CircularProgressIndicator(
+                                        color: Colors.white,
+                                        strokeWidth: 2.5,
+                                      ),
+                                    )
                                   : Text(
-                                'Simpan Perubahan',
-                                style: GoogleFonts.poppins(
-                                  fontSize: 15,
-                                  fontWeight: FontWeight.w700,
-                                  color: Colors.white,
-                                ),
-                              ),
+                                      'Simpan Perubahan',
+                                      style: GoogleFonts.poppins(
+                                        fontSize: 15,
+                                        fontWeight: FontWeight.w700,
+                                        color: Colors.white,
+                                      ),
+                                    ),
                             ),
                           ),
                           const SizedBox(height: 20),
@@ -1231,7 +1300,201 @@ class _ManageServicesPageState extends State<ManageServicesPage> {
     );
   }
 
-  // Widget Card Kelola Varian Deterjen & Pewangi (Full CRUD + Update Stok ke Supabase)
+  Widget _buildExpandToggleButton({
+    required bool isExpanded,
+    required String collapsedText,
+    required String expandedText,
+    required VoidCallback onPressed,
+  }) {
+    return Align(
+      alignment: Alignment.centerRight,
+      child: TextButton.icon(
+        onPressed: onPressed,
+        icon: Icon(
+          isExpanded
+              ? Icons.keyboard_arrow_up_rounded
+              : Icons.keyboard_arrow_down_rounded,
+          size: 18,
+          color: const Color(0xFF338CA8),
+        ),
+        label: Text(
+          isExpanded ? expandedText : collapsedText,
+          style: GoogleFonts.poppins(
+            fontSize: 11,
+            fontWeight: FontWeight.w600,
+            color: const Color(0xFF338CA8),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildSubItemsPanel({
+    required String headerTitle,
+    required String addButtonText,
+    required String emptyText,
+    required String subtitlePrefix,
+    required List items,
+    required String categoryLabel,
+    required String tableName,
+    required VoidCallback onAdd,
+    required Function(int) onEdit,
+  }) {
+    return Container(
+      padding: const EdgeInsets.all(12),
+      margin: const EdgeInsets.only(bottom: 8),
+      decoration: BoxDecoration(
+        color: const Color(0xFFF8FAFC),
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(
+          color: const Color(0xFFE2E8F0),
+        ),
+      ),
+      child: Column(
+        children: [
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Text(
+                headerTitle,
+                style: GoogleFonts.poppins(
+                  fontSize: 11.5,
+                  fontWeight: FontWeight.w700,
+                  color: const Color(0xFF1B4E6C),
+                ),
+              ),
+              TextButton.icon(
+                onPressed: onAdd,
+                style: TextButton.styleFrom(
+                  backgroundColor: const Color(0xFFD6EFFB),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 4,
+                  ),
+                  minimumSize: Size.zero,
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(16),
+                  ),
+                ),
+                icon: const Icon(
+                  Icons.add_rounded,
+                  size: 15,
+                  color: Color(0xFF1B4E6C),
+                ),
+                label: Text(
+                  addButtonText,
+                  style: GoogleFonts.poppins(
+                    fontSize: 10.5,
+                    fontWeight: FontWeight.w700,
+                    color: const Color(0xFF1B4E6C),
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const Divider(
+            height: 16,
+            color: Color(0xFFE2E8F0),
+          ),
+          if (items.isEmpty)
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 10),
+              child: Text(
+                emptyText,
+                style: GoogleFonts.poppins(
+                  fontSize: 11.5,
+                  color: const Color(0xFF94A3B8),
+                ),
+              ),
+            )
+          else
+            ListView.separated(
+              shrinkWrap: true,
+              physics: const NeverScrollableScrollPhysics(),
+              itemCount: items.length,
+              separatorBuilder: (_, __) => const Divider(
+                height: 14,
+                color: Color(0xFFE2E8F0),
+              ),
+              itemBuilder: (context, index) {
+                final item = items[index];
+                return Row(
+                  children: [
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            item['name'],
+                            style: GoogleFonts.poppins(
+                              fontSize: 12.5,
+                              fontWeight: FontWeight.w600,
+                              color: const Color(0xFF1E293B),
+                            ),
+                          ),
+                          Text(
+                            '$subtitlePrefix${item['price']} / pcs',
+                            style: GoogleFonts.poppins(
+                              fontSize: 10.5,
+                              color: const Color(0xFF64748B),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    IconButton(
+                      onPressed: () => onEdit(index),
+                      icon: const Icon(
+                        Icons.edit_outlined,
+                        size: 19,
+                        color: Color(0xFF338CA8),
+                      ),
+                      padding: EdgeInsets.zero,
+                      constraints: const BoxConstraints(),
+                    ),
+                    const SizedBox(width: 12),
+                    IconButton(
+                      onPressed: () => _confirmDelete(
+                        itemName: item['name'],
+                        categoryLabel: categoryLabel,
+                        onConfirm: () async {
+                          try {
+                            await _supabase
+                                .from(tableName)
+                                .delete()
+                                .eq('id', item['id']);
+
+                            if (!mounted) return;
+                            setState(() {
+                              items.removeAt(index);
+                            });
+                            _showSnackBar('"${item['name']}" berhasil dihapus');
+                          } catch (e) {
+                            _showSnackBar(
+                              'Gagal menghapus: $e',
+                              isError: true,
+                            );
+                          }
+                        },
+                      ),
+                      icon: const Icon(
+                        Icons.delete_outline_rounded,
+                        size: 19,
+                        color: Color(0xFFEF4444),
+                      ),
+                      padding: EdgeInsets.zero,
+                      constraints: const BoxConstraints(),
+                    ),
+                  ],
+                );
+              },
+            ),
+        ],
+      ),
+    );
+  }
+
   Widget _buildVariantCard({
     required String title,
     required String categoryLabel,
@@ -1282,7 +1545,7 @@ class _ManageServicesPageState extends State<ManageServicesPage> {
                 style: TextButton.styleFrom(
                   backgroundColor: const Color(0xFFD6EFFB),
                   padding:
-                  const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                      const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
                   shape: RoundedRectangleBorder(
                     borderRadius: BorderRadius.circular(20),
                   ),
@@ -1323,7 +1586,7 @@ class _ManageServicesPageState extends State<ManageServicesPage> {
               physics: const NeverScrollableScrollPhysics(),
               itemCount: items.length,
               separatorBuilder: (_, __) =>
-              const Divider(height: 16, color: Color(0xFFF1F5F9)),
+                  const Divider(height: 16, color: Color(0xFFF1F5F9)),
               itemBuilder: (context, index) {
                 final item = items[index];
                 final bool isReady = item['isAvailable'] == true;
@@ -1377,7 +1640,7 @@ class _ManageServicesPageState extends State<ManageServicesPage> {
                             ],
                           ),
                           Text(
-                            '+Rp ${item['price']}',
+                            'Satuan: Rp ${item['price']} / pcs',
                             style: GoogleFonts.poppins(
                               fontSize: 11,
                               color: const Color(0xFF64748B),
@@ -1386,7 +1649,6 @@ class _ManageServicesPageState extends State<ManageServicesPage> {
                         ],
                       ),
                     ),
-                    // Switch Ready / Habis (Langsung update ke Supabase)
                     Switch(
                       value: isReady,
                       activeThumbColor: Colors.white,
@@ -1412,7 +1674,6 @@ class _ManageServicesPageState extends State<ManageServicesPage> {
                       },
                     ),
                     const SizedBox(width: 4),
-                    // Tombol Edit Nama & Harga Varian
                     IconButton(
                       onPressed: () => onEditPressed(index),
                       icon: const Icon(
@@ -1424,7 +1685,6 @@ class _ManageServicesPageState extends State<ManageServicesPage> {
                       constraints: const BoxConstraints(),
                     ),
                     const SizedBox(width: 10),
-                    // Tombol Hapus Varian dari Supabase
                     IconButton(
                       onPressed: () => _confirmDelete(
                         itemName: item['name'],

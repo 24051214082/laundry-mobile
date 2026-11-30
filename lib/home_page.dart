@@ -163,10 +163,6 @@ class _HomePageState extends State<HomePage> {
       for (final raw in (response as List)) {
         final item = Map<String, dynamic>.from(raw as Map);
         final name = (item['name'] ?? '').toString().toLowerCase();
-        // Pastikan harga awal Bed Cover selalu Rp 20.000
-        if (name.contains('bed cover') || name.contains('bedcover')) {
-          item['price'] = 20000;
-        }
         updatedList.add(item);
       }
 

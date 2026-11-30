@@ -16,11 +16,33 @@ class _StatusPesananPageState extends State<StatusPesananPage> {
   bool _isFetching = false;
   Timer? _pollTimer;
 
+  int _kiloanRatePerKg = 3000;
+  final Map<String, int> _addonPricesByName = {};
+
+  String _formatRupiah(dynamic raw) {
+    final int val = (raw is num)
+        ? raw.toInt()
+        : int.tryParse((raw ?? '0').toString()) ?? 0;
+    final s = val.toString();
+    final buf = StringBuffer();
+    for (var i = 0; i < s.length; i++) {
+      if (i > 0 && (s.length - i) % 3 == 0) buf.write('.');
+      buf.write(s[i]);
+    }
+    return 'Rp $buf';
+  }
+
+  int _toInt(dynamic val, {int fallback = 0}) {
+    if (val is num) return val.toInt();
+    return int.tryParse((val ?? '').toString()) ?? fallback;
+  }
+
   late Map<String, dynamic> _orderData;
 
   @override
   void initState() {
     super.initState();
+    _fetchPricingReferences();
     _pollTimer = Timer.periodic(const Duration(milliseconds: 1500), (_) {
       if (mounted && _isInit) {
         _fetchLatestOrder();
@@ -32,6 +54,40 @@ class _StatusPesananPageState extends State<StatusPesananPage> {
   void dispose() {
     _pollTimer?.cancel();
     super.dispose();
+  }
+
+  Future<void> _fetchPricingReferences() async {
+    try {
+      final results = await Future.wait([
+        Supabase.instance.client.from('services').select('name, price'),
+        Supabase.instance.client.from('addons').select('name, price'),
+      ]);
+
+      if (!mounted) return;
+
+      for (final row in List.from(results[0])) {
+        final name = (row['name'] ?? '').toString().toLowerCase();
+        if (name.contains('kiloan')) {
+          final p = _toInt(row['price'], fallback: 3000);
+          if (p > 0) _kiloanRatePerKg = p;
+        }
+      }
+
+      final Map<String, int> addonMap = {};
+      for (final row in List.from(results[1])) {
+        final name = (row['name'] ?? '').toString().trim().toLowerCase();
+        final price = _toInt(row['price']);
+        if (name.isNotEmpty) {
+          addonMap[name] = price;
+        }
+      }
+
+      setState(() {
+        _addonPricesByName
+          ..clear()
+          ..addAll(addonMap);
+      });
+    } catch (_) {}
   }
 
   Future<void> _fetchLatestOrder() async {
@@ -54,11 +110,21 @@ class _StatusPesananPageState extends State<StatusPesananPage> {
       setState(() {
         _orderData['dbId'] = row['id'].toString();
         _orderData['orderId'] = (row['order_code'] ?? '-').toString();
-        _orderData['serviceName'] = (row['service_name'] ?? '-').toString();
-        _orderData['weight'] = (row['weight_or_qty'] ?? '-').toString();
+        final sName = (row['service_name'] ?? '-').toString();
+        final rawW = _toInt(row['weight_or_qty'], fallback: 1);
+        _orderData['serviceName'] = sName;
+        _orderData['rawWeight'] = rawW;
+        _orderData['weight'] = sName.toLowerCase().contains('kiloan')
+            ? '$rawW kg'
+            : '$rawW pcs';
         _orderData['treatment'] = (row['treatment'] ?? '-').toString();
         _orderData['speed'] = (row['speed'] ?? '-').toString();
-        _orderData['totalPrice'] = 'Rp ${row['total_price'] ?? 0}';
+        _orderData['detergent'] =
+            (row['detergent_name'] ?? 'Standar / Bawa Sendiri').toString();
+        _orderData['perfume'] =
+            (row['perfume_name'] ?? 'Standar / Bawa Sendiri').toString();
+        _orderData['numericTotal'] = _toInt(row['total_price']);
+        _orderData['totalPrice'] = _formatRupiah(row['total_price']);
         _orderData['status'] = (row['status'] ?? '-').toString();
         _orderData['estimate'] = (row['pickup_schedule'] ?? '-').toString();
         _orderData['pickupMethod'] =
@@ -72,6 +138,82 @@ class _StatusPesananPageState extends State<StatusPesananPage> {
     } finally {
       _isFetching = false;
     }
+  }
+
+  int _resolveAddonPrice(
+    String rawLabel, {
+    required int multiplier,
+    required int fallback,
+  }) {
+    final cleaned = rawLabel
+        .replaceAll(RegExp(r'\s*\(.*?\)\s*'), '')
+        .trim()
+        .toLowerCase();
+    final unitPrice = _addonPricesByName[cleaned];
+    if (unitPrice == null) return fallback;
+    return unitPrice * multiplier;
+  }
+
+  List _buildBillBreakdown({
+    required String serviceName,
+    required int rawWeight,
+    required String speed,
+    required String treatment,
+    required String detergent,
+    required String perfume,
+    required int totalPrice,
+  }) {
+    final List addonRows = [];
+    int addonSum = 0;
+
+    if (speed.toLowerCase() == 'express') {
+      addonRows.add({'label': 'Layanan Express', 'amount': 5000});
+      addonSum += 5000;
+    }
+
+    if (serviceName.toLowerCase().contains('kiloan') &&
+        treatment.toLowerCase().contains('setrika')) {
+      addonRows.add({'label': 'Layanan Cuci + Setrika', 'amount': 5000});
+      addonSum += 5000;
+    }
+
+    if (!detergent.toLowerCase().contains('standar') &&
+        detergent != '-' &&
+        detergent.trim().isNotEmpty) {
+      final detPrice = _resolveAddonPrice(
+        detergent,
+        multiplier: 2,
+        fallback: 2000,
+      );
+      addonRows.add({'label': 'Deterjen ($detergent)', 'amount': detPrice});
+      addonSum += detPrice;
+    }
+
+    if (!perfume.toLowerCase().contains('standar') &&
+        perfume != '-' &&
+        perfume.trim().isNotEmpty) {
+      final pewPrice = _resolveAddonPrice(
+        perfume,
+        multiplier: 3,
+        fallback: 3000,
+      );
+      addonRows.add({'label': 'Pewangi ($perfume)', 'amount': pewPrice});
+      addonSum += pewPrice;
+    }
+
+    final bool isKiloan = serviceName.toLowerCase().contains('kiloan');
+    final int basePrice = isKiloan
+        ? ((rawWeight < 7 ? 7 : rawWeight) * _kiloanRatePerKg)
+        : ((totalPrice - addonSum) > 0 ? (totalPrice - addonSum) : totalPrice);
+
+    final String baseLabel = isKiloan
+        ? 'Biaya Layanan ($serviceName - ${rawWeight < 7 ? 7 : rawWeight} kg × ${_formatRupiah(_kiloanRatePerKg)})'
+        : 'Biaya Layanan ($serviceName - 1 pcs)';
+
+    return [
+      {'label': baseLabel, 'amount': basePrice, 'isAddon': false},
+      ...addonRows.map((e) => {...e, 'isAddon': true}),
+    ];
   }
 
   int _getCurrentStepIndex(String status) {
@@ -155,10 +297,23 @@ class _StatusPesananPageState extends State<StatusPesananPage> {
     final String orderId = _orderData['orderId'] ?? '-';
     final String serviceName = _orderData['serviceName'] ?? '-';
     final String weight = _orderData['weight'] ?? '-';
+    final int rawWeight = _toInt(
+      _orderData['rawWeight'] ??
+          weight.replaceAll(RegExp(r'[^0-9]'), ''),
+      fallback: 1,
+    );
     final String treatment = _orderData['treatment'] ?? '-';
     final String totalAmount = _orderData['totalPrice'] ?? 'Rp 0';
+    final int numericTotal = _toInt(
+      _orderData['numericTotal'] ??
+          totalAmount.replaceAll(RegExp(r'[^0-9]'), ''),
+    );
     final String status = _orderData['status'] ?? '-';
     final String speed = _orderData['speed'] ?? '-';
+    final String detergent =
+        (_orderData['detergent'] ?? 'Standar / Bawa Sendiri').toString();
+    final String perfume =
+        (_orderData['perfume'] ?? 'Standar / Bawa Sendiri').toString();
 
     final String pickupMethod =
         (_orderData['pickupMethod'] ?? 'Penjemputan').toString();
@@ -173,6 +328,16 @@ class _StatusPesananPageState extends State<StatusPesananPage> {
     final int currentStep = _getCurrentStepIndex(status);
     final bool isPriceConfirmed =
         currentStep >= 4 && !status.toLowerCase().contains('batal');
+
+    final breakdownRows = _buildBillBreakdown(
+      serviceName: serviceName,
+      rawWeight: rawWeight,
+      speed: speed,
+      treatment: treatment,
+      detergent: detergent,
+      perfume: perfume,
+      totalPrice: numericTotal,
+    );
 
     return Scaffold(
       backgroundColor: const Color(0xFFF8F9FA),
@@ -291,7 +456,8 @@ class _StatusPesananPageState extends State<StatusPesananPage> {
                     subtitle: _isPaid || currentStep > 4
                         ? 'Pembayaran Selesai'
                         : 'Silakan selesaikan pembayaran',
-                    isCompleted: _isPaid || currentStep > 4 || status == 'Selesai',
+                    isCompleted:
+                        _isPaid || currentStep > 4 || status == 'Selesai',
                     isCurrent: currentStep == 4 && !_isPaid,
                     showLine: true,
                   ),
@@ -301,7 +467,8 @@ class _StatusPesananPageState extends State<StatusPesananPage> {
                     subtitle: _isPaid || currentStep > 5
                         ? 'Terverifikasi'
                         : 'Menunggu pembayaran',
-                    isCompleted: _isPaid || currentStep > 5 || status == 'Selesai',
+                    isCompleted:
+                        _isPaid || currentStep > 5 || status == 'Selesai',
                     isCurrent: currentStep == 5,
                     showLine: true,
                   ),
@@ -452,17 +619,13 @@ class _StatusPesananPageState extends State<StatusPesananPage> {
                         style:
                             const TextStyle(fontSize: 11, color: Colors.grey)),
                     const Divider(height: 20),
-                    _buildBillRow(
-                        'Jenis Laundry',
-                        serviceName == '-'
-                            ? '-'
-                            : (serviceName.contains('Kiloan')
-                                ? 'Kiloan'
-                                : 'Satuan')),
+                    _buildBillRow('Jenis Laundry', serviceName),
                     _buildBillRow('Kecepatan Layanan', speed),
                     _buildBillRow('Pengerjaan', treatment),
-                    _buildBillRow('Berat Aktual', weight),
-                    const SizedBox(height: 8),
+                    _buildBillRow('Deterjen', detergent),
+                    _buildBillRow('Pewangi', perfume),
+                    _buildBillRow('Berat / Jumlah', weight),
+                    const SizedBox(height: 10),
                     const Text(
                       'Rincian Biaya',
                       style: TextStyle(
@@ -470,10 +633,15 @@ class _StatusPesananPageState extends State<StatusPesananPage> {
                           fontWeight: FontWeight.bold,
                           color: Color(0xFF1E3A5F)),
                     ),
-                    const SizedBox(height: 8),
-                    _buildBillRow('Biaya Layanan', totalAmount),
-                    _buildBillRow('Tambahan Deterjen', 'Rp 0'),
-                    _buildBillRow('Tambahan Pewangi', 'Rp 0'),
+                    const SizedBox(height: 6),
+                    ...breakdownRows.map((item) {
+                      final bool isAddon = item['isAddon'] == true;
+                      final String formatted = _formatRupiah(item['amount']);
+                      return _buildBillRow(
+                        item['label'].toString(),
+                        isAddon ? '+$formatted' : formatted,
+                      );
+                    }),
                     const Divider(height: 20),
                     Row(
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -614,10 +782,13 @@ class _StatusPesananPageState extends State<StatusPesananPage> {
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 4.0),
       child: Row(
-        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(label,
-              style: TextStyle(fontSize: 12, color: Colors.grey.shade700)),
+          Expanded(
+            child: Text(label,
+                style: TextStyle(fontSize: 12, color: Colors.grey.shade700)),
+          ),
+          const SizedBox(width: 12),
           Text(value,
               style: TextStyle(
                   fontSize: 12,

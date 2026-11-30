@@ -3,11 +3,6 @@ import 'package:google_fonts/google_fonts.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'order_confirmation_page.dart';
 
-// ---------------------------------------------------------------------------
-// Halaman Detail Pesanan
-// Letakkan di: lib/order_detail_page.dart
-// ---------------------------------------------------------------------------
-
 class _C {
   static const headerBlue = Color(0xFFD6EFFB);
   static const navy = Color(0xFF1F3A6E);
@@ -45,25 +40,180 @@ class OrderDetailPage extends StatefulWidget {
 
 class _OrderDetailPageState extends State<OrderDetailPage> {
   bool _isCancelling = false;
+  bool _isLoadedFromDb = false;
 
-  // Data default jika dibuka tanpa argumen
+  int _kiloanRatePerKg = 3000;
+  final Map<String, int> _addonPricesByName = {};
+  Map<String, dynamic>? _dbOrderRow;
+
   static const OrderSummary _dummySummary = OrderSummary(
     jenisLaundry: 'Kiloan',
     kecepatan: 'Reguler',
     pengerjaan: 'Cuci + Setrika',
-    deterjen: 'Anti Bakteri',
-    pewangi: 'Ocean Fresh',
+    deterjen: 'Standar / Bawa Sendiri',
+    pewangi: 'Standar / Bawa Sendiri',
     metode: 'Antar Jemput Driver',
-    jadwal: '18 April 2027 - 08.00',
-    alamat: 'Jl. Ketintang Baru No. 12, Surabaya',
-    biaya: [
-      CostItem('Berat (5.0 kg)', 'Rp25.000'),
-      CostItem('Pengerjaan Cuci + Setrika', 'Rp5.000'),
-      CostItem('Tambahan Pewangi Ocean Fresh', 'Rp2.500'),
-      CostItem('Ongkir Jemput & Antar', 'Rp2.500'),
-    ],
-    subtotal: 'Rp35.000',
+    jadwal: '-',
+    alamat: '-',
+    biaya: [],
+    subtotal: 'Rp0',
   );
+
+  int _toInt(dynamic val, {int fallback = 0}) {
+    if (val is num) return val.toInt();
+    return int.tryParse((val ?? '').toString()) ?? fallback;
+  }
+
+  String _formatRupiah(int amount) {
+    final str = amount.toString();
+    final buffer = StringBuffer();
+    int count = 0;
+    for (int i = str.length - 1; i >= 0; i--) {
+      buffer.write(str[i]);
+      count++;
+      if (count % 3 == 0 && i != 0) {
+        buffer.write('.');
+      }
+    }
+    return 'Rp${buffer.toString().split('').reversed.join()}';
+  }
+
+  int _resolveAddonPrice(
+    String rawLabel, {
+    required int multiplier,
+    required int fallback,
+  }) {
+    final cleaned = rawLabel
+        .replaceAll(RegExp(r'\s*\(.*?\)\s*'), '')
+        .trim()
+        .toLowerCase();
+    final unitPrice = _addonPricesByName[cleaned];
+    if (unitPrice == null) return fallback;
+    return unitPrice * multiplier;
+  }
+
+  Future<void> _loadOrderAndPricing(String orderId, dynamic rowId) async {
+    if (_isLoadedFromDb) return;
+    _isLoadedFromDb = true;
+
+    try {
+      final client = Supabase.instance.client;
+      final servicesData =
+          await client.from('services').select('name, price');
+      final addonsData = await client.from('addons').select('name, price');
+      final orderData = rowId != null
+          ? await client.from('orders').select().eq('id', rowId).maybeSingle()
+          : await client
+              .from('orders')
+              .select()
+              .eq('order_code', orderId)
+              .maybeSingle();
+
+      if (!mounted) return;
+
+      for (final row in servicesData) {
+        final name = (row['name'] ?? '').toString().toLowerCase();
+        if (name.contains('kiloan')) {
+          final p = _toInt(row['price'], fallback: 3000);
+          if (p > 0) _kiloanRatePerKg = p;
+        }
+      }
+
+      final Map<String, int> addonMap = {};
+      for (final row in addonsData) {
+        final name = (row['name'] ?? '').toString().trim().toLowerCase();
+        final price = _toInt(row['price']);
+        if (name.isNotEmpty) {
+          addonMap[name] = price;
+        }
+      }
+
+      setState(() {
+        _addonPricesByName
+          ..clear()
+          ..addAll(addonMap);
+        if (orderData != null) {
+          _dbOrderRow = orderData;
+        }
+      });
+    } catch (_) {}
+  }
+
+  List<CostItem> _buildDetailedCostItems({
+    required String serviceName,
+    required int weightOrQty,
+    required String speed,
+    required String treatment,
+    required String detergent,
+    required String perfume,
+    required int totalPrice,
+  }) {
+    final List<CostItem> addons = [];
+    int addonSum = 0;
+
+    if (speed.toLowerCase() == 'express') {
+      addons.add(CostItem('Layanan Express', '+${_formatRupiah(5000)}'));
+      addonSum += 5000;
+    }
+
+    if (serviceName.toLowerCase().contains('kiloan') &&
+        treatment.toLowerCase().contains('setrika')) {
+      addons.add(CostItem('Layanan Cuci + Setrika', '+${_formatRupiah(5000)}'));
+      addonSum += 5000;
+    }
+
+    if (!detergent.toLowerCase().contains('standar') &&
+        detergent != '-' &&
+        detergent.trim().isNotEmpty) {
+      final detPrice = _resolveAddonPrice(
+        detergent,
+        multiplier: 2,
+        fallback: 2000,
+      );
+      addons.add(CostItem('Deterjen ($detergent)', '+${_formatRupiah(detPrice)}'));
+      addonSum += detPrice;
+    }
+
+    if (!perfume.toLowerCase().contains('standar') &&
+        perfume != '-' &&
+        perfume.trim().isNotEmpty) {
+      final pewPrice = _resolveAddonPrice(
+        perfume,
+        multiplier: 3,
+        fallback: 3000,
+      );
+      addons.add(CostItem('Pewangi ($perfume)', '+${_formatRupiah(pewPrice)}'));
+      addonSum += pewPrice;
+    }
+
+    final lowerSvc = serviceName.toLowerCase();
+    final bool isKiloan = lowerSvc.contains('kiloan');
+    final bool isPendingQuote = totalPrice <= 0 &&
+        (lowerSvc.contains('bed cover') ||
+            lowerSvc.contains('bedcover') ||
+            lowerSvc.contains('boneka'));
+
+    final List<CostItem> items = [];
+    if (isKiloan) {
+      final int kg = weightOrQty < 7 ? 7 : weightOrQty;
+      final int base = kg * _kiloanRatePerKg;
+      items.add(
+        CostItem(
+          'Laundry Kiloan ($kg kg × ${_formatRupiah(_kiloanRatePerKg)})',
+          _formatRupiah(base),
+        ),
+      );
+    } else if (isPendingQuote) {
+      items.add(CostItem('$serviceName (1 pcs)', 'Menunggu Admin'));
+    } else {
+      final int derivedBase = totalPrice - addonSum;
+      final int base = derivedBase > 0 ? derivedBase : totalPrice;
+      items.add(CostItem('$serviceName (1 pcs)', _formatRupiah(base)));
+    }
+
+    items.addAll(addons);
+    return items;
+  }
 
   bool _canCancelOrder(OrderDetailArgs? args) {
     if (args == null) return false;
@@ -77,10 +227,13 @@ class _OrderDetailPageState extends State<OrderDetailPage> {
   }
 
   Future<void> _handleCancelOrder(
-      BuildContext context,
-      OrderDetailArgs args,
-      ) async {
+    BuildContext context,
+    OrderDetailArgs args,
+  ) async {
     if (_isCancelling || !_canCancelOrder(args)) return;
+
+    final messenger = ScaffoldMessenger.of(context);
+    final navigator = Navigator.of(context);
 
     final confirmed = await showDialog<bool>(
       context: context,
@@ -143,18 +296,18 @@ class _OrderDetailPageState extends State<OrderDetailPage> {
 
       final row = args.rowId != null
           ? await client
-          .from('orders')
-          .select('payment_status, status')
-          .eq('id', args.rowId)
-          .maybeSingle()
+              .from('orders')
+              .select('payment_status, status')
+              .eq('id', args.rowId)
+              .maybeSingle()
           : await client
-          .from('orders')
-          .select('payment_status, status')
-          .eq('order_code', args.id)
-          .maybeSingle();
+              .from('orders')
+              .select('payment_status, status')
+              .eq('order_code', args.id)
+              .maybeSingle();
 
       final paymentStatus =
-      (row?['payment_status'] ?? '').toString().trim().toLowerCase();
+          (row?['payment_status'] ?? '').toString().trim().toLowerCase();
       final dbStatus = (row?['status'] ?? '').toString().trim().toLowerCase();
 
       if (paymentStatus == 'lunas' ||
@@ -162,7 +315,7 @@ class _OrderDetailPageState extends State<OrderDetailPage> {
           dbStatus == 'selesai') {
         if (!mounted) return;
         setState(() => _isCancelling = false);
-        ScaffoldMessenger.of(context).showSnackBar(
+        messenger.showSnackBar(
           SnackBar(
             backgroundColor: Colors.redAccent,
             content: Text(
@@ -191,7 +344,7 @@ class _OrderDetailPageState extends State<OrderDetailPage> {
       }
 
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
+      messenger.showSnackBar(
         SnackBar(
           content: Text(
             'Pesanan ${args.id} berhasil dibatalkan.',
@@ -199,11 +352,11 @@ class _OrderDetailPageState extends State<OrderDetailPage> {
           ),
         ),
       );
-      Navigator.pop(context, true);
+      navigator.pop(true);
     } catch (e) {
       if (!mounted) return;
       setState(() => _isCancelling = false);
-      ScaffoldMessenger.of(context).showSnackBar(
+      messenger.showSnackBar(
         SnackBar(
           backgroundColor: Colors.redAccent,
           content: Text(
@@ -220,14 +373,15 @@ class _OrderDetailPageState extends State<OrderDetailPage> {
     final raw = ModalRoute.of(context)?.settings.arguments;
 
     String orderId = '#LKN4wa123';
-    String orderDate = '18 April 2027 08.00';
+    String orderDate = '-';
     String badgeStatus = 'Diproses';
     OrderSummary s = _dummySummary;
     OrderDetailArgs? detailArgs;
+    dynamic rowId;
 
-    // Menangani argumen dari HomePage (Map) maupun dari OrderHistory (OrderDetailArgs)
     if (raw is OrderDetailArgs) {
       detailArgs = raw;
+      rowId = raw.rowId;
       orderId = raw.id;
       orderDate = raw.date;
       s = raw.summary ?? _dummySummary;
@@ -235,28 +389,95 @@ class _OrderDetailPageState extends State<OrderDetailPage> {
         badgeStatus = raw.rawStatus!;
       }
     } else if (raw is Map<String, dynamic>) {
+      rowId = raw['dbId'];
       orderId = raw['orderId']?.toString() ?? orderId;
       orderDate = raw['estimate']?.toString() ?? orderDate;
       if (raw['status'] != null && raw['status'].toString().trim().isNotEmpty) {
         badgeStatus = raw['status'].toString();
       }
+      final rawSvc = raw['serviceName']?.toString() ?? 'Laundry Kiloan';
+      final rawWeightInt = _toInt(
+        (raw['weight'] ?? '7').toString().replaceAll(RegExp(r'[^0-9]'), ''),
+        fallback: 7,
+      );
+      final rawTotalInt = _toInt(
+        (raw['totalPrice'] ?? '0').toString().replaceAll(RegExp(r'[^0-9]'), ''),
+      );
+      final speed = raw['speed']?.toString() ?? 'Reguler';
+      final treatment = raw['treatment']?.toString() ?? 'Cuci + Setrika';
+      final detergent =
+          raw['detergent']?.toString() ?? 'Standar / Bawa Sendiri';
+      final perfume = raw['perfume']?.toString() ?? 'Standar / Bawa Sendiri';
+
       s = OrderSummary(
-        jenisLaundry: raw['serviceName']?.toString() ?? 'Kiloan',
-        kecepatan: raw['treatment']?.toString() ?? 'Reguler',
-        pengerjaan: raw['treatment']?.toString() ?? 'Cuci + Setrika',
-        deterjen: raw['detergent']?.toString() ?? 'Anti Bakteri',
-        pewangi: raw['perfume']?.toString() ?? 'Ocean Fresh',
+        jenisLaundry: rawSvc,
+        kecepatan: speed,
+        pengerjaan: treatment,
+        deterjen: detergent,
+        pewangi: perfume,
         metode: raw['method']?.toString() ?? 'Antar Jemput Driver',
         jadwal: raw['estimate']?.toString() ?? orderDate,
-        alamat:
-        raw['address']?.toString() ?? 'Jl. Ketintang Baru No. 12, Surabaya',
-        biaya: [
-          CostItem(
-            'Layanan & Berat (${raw['weight'] ?? '5.0 kg'})',
-            raw['totalPrice']?.toString() ?? 'Rp35.000',
-          ),
-        ],
-        subtotal: raw['totalPrice']?.toString() ?? 'Rp35.000',
+        alamat: raw['address']?.toString() ?? '-',
+        weightOrQty: rawWeightInt,
+        estimatedTotal: rawTotalInt,
+        biaya: _buildDetailedCostItems(
+          serviceName: rawSvc,
+          weightOrQty: rawWeightInt,
+          speed: speed,
+          treatment: treatment,
+          detergent: detergent,
+          perfume: perfume,
+          totalPrice: rawTotalInt,
+        ),
+        subtotal: rawTotalInt > 0
+            ? _formatRupiah(rawTotalInt)
+            : 'Menunggu Review Admin',
+      );
+    }
+
+    if (!_isLoadedFromDb && orderId != '#LKN4wa123') {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        _loadOrderAndPricing(orderId, rowId);
+      });
+    }
+
+    if (_dbOrderRow != null) {
+      final row = _dbOrderRow!;
+      final rawSvc = (row['service_name'] ?? s.jenisLaundry).toString();
+      final isKiloan = rawSvc.toLowerCase().contains('kiloan');
+      final wQty = _toInt(row['weight_or_qty'], fallback: isKiloan ? 7 : 1);
+      final speed = (row['speed'] ?? s.kecepatan).toString();
+      final treatment = (row['treatment'] ?? s.pengerjaan).toString();
+      final detergent = (row['detergent_name'] ?? s.deterjen).toString();
+      final perfume = (row['perfume_name'] ?? s.pewangi).toString();
+      final pickup = (row['pickup_method'] ?? 'Penjemputan').toString();
+      final delivery = (row['delivery_method'] ?? 'Diantar Kurir').toString();
+      final totalInt = _toInt(row['total_price']);
+      badgeStatus = (row['status'] ?? badgeStatus).toString();
+
+      final unitText = isKiloan ? '$wQty kg' : '1 pcs';
+      s = OrderSummary(
+        jenisLaundry: '$rawSvc ($unitText)',
+        kecepatan: speed,
+        pengerjaan: treatment,
+        deterjen: detergent,
+        pewangi: perfume,
+        metode: 'Jemput: $pickup • Kirim: $delivery',
+        jadwal: (row['pickup_schedule'] ?? s.jadwal).toString(),
+        alamat: (row['address'] ?? s.alamat).toString(),
+        weightOrQty: wQty,
+        estimatedTotal: totalInt,
+        biaya: _buildDetailedCostItems(
+          serviceName: rawSvc,
+          weightOrQty: wQty,
+          speed: speed,
+          treatment: treatment,
+          detergent: detergent,
+          perfume: perfume,
+          totalPrice: totalInt,
+        ),
+        subtotal:
+            totalInt > 0 ? _formatRupiah(totalInt) : 'Menunggu Review Admin',
       );
     }
 
@@ -344,7 +565,6 @@ class _OrderDetailPageState extends State<OrderDetailPage> {
     );
   }
 
-  // ---- Header -------------------------------------------------------------
   Widget _buildHeader(BuildContext context) {
     return Container(
       width: double.infinity,
@@ -383,7 +603,6 @@ class _OrderDetailPageState extends State<OrderDetailPage> {
     );
   }
 
-  // ---- Kotak detail -------------------------------------------------------
   Widget _buildDetailBox(OrderSummary s) {
     return Container(
       width: double.infinity,
@@ -409,7 +628,6 @@ class _OrderDetailPageState extends State<OrderDetailPage> {
     );
   }
 
-  // ---- Rincian biaya ------------------------------------------------------
   Widget _buildCostSection(OrderSummary s) {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -437,7 +655,7 @@ class _OrderDetailPageState extends State<OrderDetailPage> {
                 Padding(
                   padding: const EdgeInsets.symmetric(vertical: 3),
                   child: Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Expanded(
                         child: Text(
@@ -448,11 +666,12 @@ class _OrderDetailPageState extends State<OrderDetailPage> {
                           ),
                         ),
                       ),
+                      const SizedBox(width: 8),
                       Text(
                         item.amount,
                         style: GoogleFonts.poppins(
                           fontSize: 11.5,
-                          fontWeight: FontWeight.w500,
+                          fontWeight: FontWeight.w600,
                           color: _C.navy,
                         ),
                       ),
@@ -488,15 +707,14 @@ class _OrderDetailPageState extends State<OrderDetailPage> {
     );
   }
 
-  // ---- Tombol Chat Admin, Pesan Lagi & Batalkan Pesanan -----------------
   Widget _buildBottomActionButtons(
-      BuildContext context,
-      String orderId,
-      OrderSummary s,
-      String badgeStatus,
-      bool showCancelButton,
-      OrderDetailArgs? detailArgs,
-      ) {
+    BuildContext context,
+    String orderId,
+    OrderSummary s,
+    String badgeStatus,
+    bool showCancelButton,
+    OrderDetailArgs? detailArgs,
+  ) {
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [
@@ -590,7 +808,6 @@ class _OrderDetailPageState extends State<OrderDetailPage> {
   }
 }
 
-// Satu baris di kotak detail
 class _DetailRow extends StatelessWidget {
   final String label;
   final String value;
