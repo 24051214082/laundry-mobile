@@ -89,6 +89,7 @@ class MyApp extends StatelessWidget {
         '/admin-notification': (context) => const AdminNotificationPage(),
         '/admin-chat-room': (context) => const AdminChatRoomPage(),
         '/admin-chat': (context) => const AdminChatListPage(),
+        '/manage-order': (context) => const ManageOrdersPage(),
         '/manage-orders': (context) => const ManageOrdersPage(),
         '/payment': (context) => const PaymentPage(),
         '/forgot-password': (context) => const ForgotPasswordPage(),

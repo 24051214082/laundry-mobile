@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
@@ -50,23 +51,26 @@ class AdminOrderModel {
     final String speed = (map['speed'] ?? 'Reguler').toString();
     final String treatment = (map['treatment'] ?? 'Cuci Saja').toString();
     final String detergent =
-        (map['detergent_name'] ?? 'Standar / Bawa Sendiri').toString();
+    (map['detergent_name'] ?? 'Standar / Bawa Sendiri').toString();
     final String perfume =
-        (map['perfume_name'] ?? 'Standar / Bawa Sendiri').toString();
+    (map['perfume_name'] ?? 'Standar / Bawa Sendiri').toString();
     final String pickup = (map['pickup_method'] ?? 'Penjemputan').toString();
     final String delivery =
-        (map['delivery_method'] ?? 'Diantar Kurir').toString();
+    (map['delivery_method'] ?? 'Diantar Kurir').toString();
     final String schedule = (map['pickup_schedule'] ?? '-').toString();
     final String address = (map['address'] ?? '-').toString();
+
+    final bool isKiloan = serviceName.toLowerCase().contains('kiloan');
     final int parsedWeight = (map['weight_or_qty'] is num)
         ? (map['weight_or_qty'] as num).round()
-        : int.tryParse((map['weight_or_qty'] ?? '7').toString()) ?? 7;
+        : int.tryParse(
+        (map['weight_or_qty'] ?? (isKiloan ? '7' : '1')).toString()) ??
+        (isKiloan ? 7 : 1);
 
-    final String defaultStatus =
-        pickup.toLowerCase().contains('antar sendiri')
-            ? 'Pesanan Masuk'
-            : 'Penjemputan';
-    final String status = (map['status'] ?? defaultStatus).toString();
+    final String defaultStatus = pickup.toLowerCase().contains('antar sendiri')
+        ? 'Pesanan Masuk'
+        : 'Penjemputan';
+    final String status = (map['status'] ?? defaultStatus).toString().trim();
 
     final int totalInt = (map['total_price'] is num)
         ? (map['total_price'] as num).toInt()
@@ -79,23 +83,34 @@ class AdminOrderModel {
       final dt = DateTime.tryParse(map['created_at'].toString())?.toLocal();
       if (dt != null) {
         const months = [
-          'Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni',
-          'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember'
+          'Januari',
+          'Februari',
+          'Maret',
+          'April',
+          'Mei',
+          'Juni',
+          'Juli',
+          'Agustus',
+          'September',
+          'Oktober',
+          'November',
+          'Desember'
         ];
         final hour = dt.hour.toString().padLeft(2, '0');
         final minute = dt.minute.toString().padLeft(2, '0');
         formattedDate =
-            '${dt.day} ${months[dt.month - 1]} ${dt.year}, $hour:$minute WIB';
+        '${dt.day} ${months[dt.month - 1]} ${dt.year}, $hour:$minute WIB';
       }
     }
 
+    final int effectiveQty =
+    isKiloan ? parsedWeight : (parsedWeight > 0 ? parsedWeight : 1);
     final bool locked = status != 'Penjemputan' &&
         status != 'Pesanan Masuk' &&
-        status != 'Konfirmasi Harga';
+        status != 'Konfirmasi Harga' &&
+        totalInt > 0;
 
-    final String unitLabel = serviceName.toLowerCase().contains('kiloan')
-        ? '$parsedWeight kg'
-        : '1 pcs';
+    final String unitLabel = isKiloan ? '$effectiveQty kg' : '$effectiveQty pcs';
 
     return AdminOrderModel(
       dbId: map['id'].toString(),
@@ -106,7 +121,7 @@ class AdminOrderModel {
       pickupMethod: pickup,
       deliveryMethod: delivery,
       rawServiceName: serviceName,
-      weightOrQty: serviceName.toLowerCase().contains('kiloan') ? parsedWeight : 1,
+      weightOrQty: effectiveQty,
       status: status,
       finalPrice: formattedPrice,
       numericPrice: totalInt,
@@ -120,7 +135,7 @@ class AdminOrderModel {
         metode: 'Jemput: $pickup • Kirim: $delivery',
         jadwal: schedule,
         alamat: address,
-        weightOrQty: serviceName.toLowerCase().contains('kiloan') ? parsedWeight : 1,
+        weightOrQty: effectiveQty,
         estimatedTotal: totalInt,
         biaya: [
           CostItem('Layanan ($serviceName)', formattedPrice),
@@ -149,16 +164,131 @@ class AdminOrderModel {
 class _ManageOrdersPageState extends State<ManageOrdersPage> {
   final _supabase = Supabase.instance.client;
 
+  static const Duration _highlightDuration = Duration(milliseconds: 1300);
+  static const Duration _snackBarDuration = Duration(milliseconds: 1000);
+
+  late final TextStyle _appBarTitleStyle = GoogleFonts.poppins(
+    fontSize: 18,
+    fontWeight: FontWeight.w700,
+    color: const Color(0xFF1F3A6E),
+  );
+  late final TextStyle _searchHintStyle = GoogleFonts.poppins(
+    fontSize: 12.5,
+    color: Colors.grey.shade500,
+  );
+  late final TextStyle _searchInputStyle = GoogleFonts.poppins(
+    fontSize: 13,
+    color: const Color(0xFF1F3A6E),
+  );
+  late final TextStyle _chipSelectedStyle = GoogleFonts.poppins(
+    fontSize: 11,
+    fontWeight: FontWeight.w600,
+    color: Colors.white,
+  );
+  late final TextStyle _chipUnselectedStyle = GoogleFonts.poppins(
+    fontSize: 11,
+    fontWeight: FontWeight.w400,
+    color: const Color(0xFF1F3A6E),
+  );
+  late final TextStyle _emptyStateStyle = GoogleFonts.poppins(
+    fontSize: 13,
+    color: const Color(0xFF64748B),
+  );
+  late final TextStyle _cardIdStyle = GoogleFonts.poppins(
+    fontSize: 14,
+    fontWeight: FontWeight.w700,
+    color: const Color(0xFF1F3A6E),
+  );
+  late final TextStyle _cardDateStyle = GoogleFonts.poppins(
+    fontSize: 10.5,
+    color: Colors.grey.shade600,
+  );
+  late final TextStyle _cardStatusDoneStyle = GoogleFonts.poppins(
+    fontSize: 10.5,
+    fontWeight: FontWeight.w600,
+    color: const Color(0xFF15803D),
+  );
+  late final TextStyle _cardStatusCancelStyle = GoogleFonts.poppins(
+    fontSize: 10.5,
+    fontWeight: FontWeight.w600,
+    color: const Color(0xFFB91C1C),
+  );
+  late final TextStyle _cardStatusDefaultStyle = GoogleFonts.poppins(
+    fontSize: 10.5,
+    fontWeight: FontWeight.w600,
+    color: const Color(0xFF1F3A6E),
+  );
+  late final TextStyle _cardServiceStyle = GoogleFonts.poppins(
+    fontSize: 13.5,
+    fontWeight: FontWeight.w700,
+    color: const Color(0xFF1F3A6E),
+  );
+  late final TextStyle _cardCustomerStyle = GoogleFonts.poppins(
+    fontSize: 11.5,
+    color: Colors.grey.shade600,
+  );
+  late final TextStyle _cardPriceLabelStyle = GoogleFonts.poppins(
+    fontSize: 10,
+    color: Colors.grey.shade600,
+  );
+  late final TextStyle _cardPriceValueStyle = GoogleFonts.poppins(
+    fontSize: 13.5,
+    fontWeight: FontWeight.w700,
+    color: const Color(0xFF1F3A6E),
+  );
+  late final TextStyle _cardDetailBtnStyle = GoogleFonts.poppins(
+    fontSize: 11,
+    fontWeight: FontWeight.w600,
+    color: const Color(0xFF334155),
+  );
+  late final TextStyle _cardLockPriceStyle = GoogleFonts.poppins(
+    fontSize: 10,
+    color: const Color(0xFF263F73),
+  );
+  late final TextStyle _cardActionBtnStyle = GoogleFonts.poppins(
+    fontSize: 11,
+    color: Colors.white,
+    fontWeight: FontWeight.w600,
+  );
+  late final TextStyle _cardBadgeDoneStyle = GoogleFonts.poppins(
+    fontSize: 11,
+    fontWeight: FontWeight.w700,
+    color: Colors.green.shade800,
+  );
+  late final TextStyle _cardBadgeCancelStyle = GoogleFonts.poppins(
+    fontSize: 11,
+    fontWeight: FontWeight.w700,
+    color: Colors.red.shade800,
+  );
+
   String _activeFilter = 'Semua';
   final TextEditingController _searchController = TextEditingController();
+  final ScrollController _filterScrollController = ScrollController();
+  final ScrollController _listScrollController = ScrollController();
   String _searchQuery = '';
 
   bool _isLoading = true;
-  List<AdminOrderModel> _orders = [];
+  List _orders = [];
 
-  // Cache data harga dari Supabase
+  final List _topPriorityOrderIds = [];
+  final Set _highlightedOrderIds = {};
+  final Map _highlightTimers = {};
+
+  static const List _filterChips = [
+    'Semua',
+    'Penjemputan',
+    'Pesanan Masuk',
+    'Konfirmasi Harga',
+    'Menunggu Pembayaran',
+    'Waiting',
+    'Diproses',
+    'Pengantaran',
+    'Menunggu Pengambilan',
+    'Selesai',
+  ];
+
   int _kiloanRatePerKg = 3000;
-  final Map<String, int> _addonPricesByName = {};
+  final Map _addonPricesByName = {};
   List _satuanItemsList = [];
   List _bedCoverSizeList = [
     {'name': 'Kecil', 'price': 20000},
@@ -171,7 +301,7 @@ class _ManageOrdersPageState extends State<ManageOrdersPage> {
     {'name': 'Besar', 'price': 30000},
   ];
 
-  final List<String> _mainSequence = [
+  static const List _mainSequence = [
     'Konfirmasi Harga',
     'Menunggu Pembayaran',
     'Waiting',
@@ -195,12 +325,88 @@ class _ManageOrdersPageState extends State<ManageOrdersPage> {
   @override
   void dispose() {
     _searchController.dispose();
+    _filterScrollController.dispose();
+    _listScrollController.dispose();
+    for (final timer in _highlightTimers.values) {
+      if (timer is Timer) {
+        timer.cancel();
+      }
+    }
+    _highlightTimers.clear();
     super.dispose();
   }
 
   int _toInt(dynamic val, {int fallback = 0}) {
     if (val is num) return val.toInt();
     return int.tryParse((val ?? '').toString()) ?? fallback;
+  }
+
+  void _markOrderAsRecentlyAdvanced(String dbId) {
+    _topPriorityOrderIds.remove(dbId);
+    _topPriorityOrderIds.insert(0, dbId);
+    _highlightedOrderIds.add(dbId);
+
+    final existingTimer = _highlightTimers[dbId];
+    if (existingTimer is Timer) {
+      existingTimer.cancel();
+    }
+
+    _highlightTimers[dbId] = Timer(_highlightDuration, () {
+      if (!mounted) return;
+      setState(() {
+        _highlightedOrderIds.remove(dbId);
+        _highlightTimers.remove(dbId);
+      });
+    });
+  }
+
+  void _scrollFilterBarTo(String targetFilter) {
+    if (!_filterScrollController.hasClients) return;
+    final int idx = _filterChips.indexOf(targetFilter);
+    if (idx < 0) return;
+    final double targetOffset = (idx * 115.0).clamp(
+      0.0,
+      _filterScrollController.position.maxScrollExtent,
+    );
+    _filterScrollController.animateTo(
+      targetOffset,
+      duration: const Duration(milliseconds: 280),
+      curve: Curves.easeOut,
+    );
+  }
+
+  void _scrollOrderListToTop() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (_listScrollController.hasClients) {
+        _listScrollController.animateTo(
+          0.0,
+          duration: const Duration(milliseconds: 260),
+          curve: Curves.easeOut,
+        );
+      }
+    });
+  }
+
+  void _syncFilterToNextStatus(String nextStatus) {
+    if (_activeFilter == 'Semua') {
+      _scrollOrderListToTop();
+      return;
+    }
+
+    String targetFilter = _activeFilter;
+    if (nextStatus == 'Pencucian' ||
+        nextStatus == 'Pengeringan' ||
+        nextStatus == 'Penyetrikaan') {
+      targetFilter = 'Diproses';
+    } else if (_filterChips.contains(nextStatus)) {
+      targetFilter = nextStatus;
+    }
+
+    _activeFilter = targetFilter;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _scrollFilterBarTo(targetFilter);
+    });
+    _scrollOrderListToTop();
   }
 
   Future<void> _fetchPricingReferences() async {
@@ -220,7 +426,6 @@ class _ManageOrdersPageState extends State<ManageOrdersPage> {
 
       if (!mounted) return;
 
-      // 1. Tarif Kiloan
       for (final row in List.from(results[0])) {
         final name = (row['name'] ?? '').toString().toLowerCase();
         if (name.contains('kiloan')) {
@@ -229,8 +434,7 @@ class _ManageOrdersPageState extends State<ManageOrdersPage> {
         }
       }
 
-      // 2. Harga satuan addons
-      final Map<String, int> addonMap = {};
+      final Map addonMap = {};
       for (final row in List.from(results[1])) {
         final name = (row['name'] ?? '').toString().trim().toLowerCase();
         final price = _toInt(row['price']);
@@ -239,7 +443,6 @@ class _ManageOrdersPageState extends State<ManageOrdersPage> {
         }
       }
 
-      // 3. Daftar item Satuan
       final List satuanList = [];
       for (final row in List.from(results[2])) {
         final name = (row['name'] ?? '').toString().trim();
@@ -249,7 +452,6 @@ class _ManageOrdersPageState extends State<ManageOrdersPage> {
         }
       }
 
-      // 4. Daftar ukuran Bed Cover & Boneka
       final List bcList = [];
       final List bnList = [];
       for (final row in List.from(results[3])) {
@@ -283,12 +485,16 @@ class _ManageOrdersPageState extends State<ManageOrdersPage> {
           .select()
           .order('created_at', ascending: false);
 
-      final List<dynamic> dataList = response as List<dynamic>;
+      final dataList = List.from(response);
       if (!mounted) return;
+      final List parsed = [];
+      for (final row in dataList) {
+        parsed.add(
+          AdminOrderModel.fromMap(Map<String, dynamic>.from(row as Map)),
+        );
+      }
       setState(() {
-        _orders = dataList
-            .map((row) => AdminOrderModel.fromMap(row as Map<String, dynamic>))
-            .toList();
+        _orders = parsed;
         _isLoading = false;
       });
     } catch (e) {
@@ -310,61 +516,85 @@ class _ManageOrdersPageState extends State<ManageOrdersPage> {
       AdminOrderModel order, String newStatus) async {
     try {
       await _supabase.from('notifications').insert({
-        if (order.userId != null) 'user_id': order.userId,
+        if (order.userId != null && order.userId!.isNotEmpty)
+          'user_id': order.userId,
         'order_code': order.id,
         'title': newStatus,
         'message':
-            'Status pesanan ${order.id} (${order.summary.jenisLaundry}) diperbarui menjadi $newStatus.',
+        'Status pesanan ${order.id} (${order.summary.jenisLaundry}) diperbarui menjadi $newStatus.',
         'is_read': false,
       });
     } catch (_) {}
   }
 
-  List<AdminOrderModel> get _filteredOrders {
-    List<AdminOrderModel> results = _orders;
+  List _getFilteredOrders() {
+    final List results = [];
 
-    if (_activeFilter == 'Diproses') {
-      results = results
-          .where((o) =>
-              o.status == 'Pencucian' ||
-              o.status == 'Pengeringan' ||
-              o.status == 'Penyetrikaan')
-          .toList();
-    } else if (_activeFilter != 'Semua') {
-      results = results.where((o) => o.status == _activeFilter).toList();
+    for (final item in _orders) {
+      final o = item as AdminOrderModel;
+      bool matchesFilter = false;
+      if (_activeFilter == 'Semua') {
+        matchesFilter = true;
+      } else if (_activeFilter == 'Diproses') {
+        matchesFilter = o.status == 'Pencucian' ||
+            o.status == 'Pengeringan' ||
+            o.status == 'Penyetrikaan';
+      } else {
+        matchesFilter = o.status == _activeFilter;
+      }
+
+      if (!matchesFilter) continue;
+
+      if (_searchQuery.isNotEmpty) {
+        final matchSearch = o.id.toLowerCase().contains(_searchQuery) ||
+            o.customerName.toLowerCase().contains(_searchQuery);
+        if (!matchSearch) continue;
+      }
+
+      results.add(o);
     }
 
-    if (_searchQuery.isNotEmpty) {
-      results = results
-          .where((o) =>
-              o.id.toLowerCase().contains(_searchQuery) ||
-              o.customerName.toLowerCase().contains(_searchQuery))
-          .toList();
+    if (_topPriorityOrderIds.isNotEmpty && results.length > 1) {
+      results.sort((a, b) {
+        final orderA = a as AdminOrderModel;
+        final orderB = b as AdminOrderModel;
+        final int idxA = _topPriorityOrderIds.indexOf(orderA.dbId);
+        final int idxB = _topPriorityOrderIds.indexOf(orderB.dbId);
+
+        if (idxA != -1 && idxB != -1) {
+          return idxA.compareTo(idxB);
+        }
+        if (idxA != -1) return -1;
+        if (idxB != -1) return 1;
+        return 0;
+      });
     }
 
     return results;
   }
 
-  Future<void> _advanceStatus(AdminOrderModel order) async {
-    String nextStatus = order.status;
-
-    if (order.status == 'Penjemputan' || order.status == 'Pesanan Masuk') {
-      nextStatus = 'Konfirmasi Harga';
-    } else if (order.status == 'Penyetrikaan') {
+  String _resolveNextStatus(AdminOrderModel order) {
+    final current = order.status.trim();
+    if (current == 'Penjemputan' || current == 'Pesanan Masuk') {
+      return 'Konfirmasi Harga';
+    } else if (current == 'Penyetrikaan') {
       final bool isDelivery =
-          order.deliveryMethod.toLowerCase().contains('diantar kurir');
-      nextStatus = isDelivery ? 'Pengantaran' : 'Menunggu Pengambilan';
-    } else if (order.status == 'Pengantaran' ||
-        order.status == 'Menunggu Pengambilan') {
-      nextStatus = 'Selesai';
+      order.deliveryMethod.toLowerCase().contains('diantar kurir');
+      return isDelivery ? 'Pengantaran' : 'Menunggu Pengambilan';
+    } else if (current == 'Pengantaran' ||
+        current == 'Menunggu Pengambilan') {
+      return 'Selesai';
     } else {
-      final int idx = _mainSequence.indexOf(order.status);
+      final int idx = _mainSequence.indexOf(current);
       if (idx != -1 && idx < _mainSequence.length - 1) {
-        nextStatus = _mainSequence[idx + 1];
-      } else {
-        return;
+        return _mainSequence[idx + 1].toString();
       }
     }
+    return 'Selesai';
+  }
+
+  Future<void> _advanceStatus(AdminOrderModel order) async {
+    final String nextStatus = _resolveNextStatus(order);
 
     final Map<String, dynamic> updatePayload = {'status': nextStatus};
     if (order.status == 'Menunggu Pembayaran') {
@@ -387,18 +617,21 @@ class _ManageOrdersPageState extends State<ManageOrdersPage> {
             order.status != 'Konfirmasi Harga') {
           order.isPriceLocked = true;
         }
+        _markOrderAsRecentlyAdvanced(order.dbId);
+        _syncFilterToNextStatus(nextStatus);
       });
 
+      ScaffoldMessenger.of(context).hideCurrentSnackBar();
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           backgroundColor: nextStatus == 'Selesai'
               ? const Color(0xFF16A34A)
               : const Color(0xFF1F3A6E),
-          duration: const Duration(seconds: 1),
+          duration: _snackBarDuration,
           content: Text(
             nextStatus == 'Selesai'
                 ? 'Pesanan ${order.id} telah diselesaikan sepenuhnya!'
-                : 'Status ${order.id} diperbarui menjadi: "$nextStatus"',
+                : 'Status ${order.id} pindah ke: "$nextStatus"',
             style: GoogleFonts.poppins(fontSize: 12, color: Colors.white),
           ),
         ),
@@ -418,17 +651,17 @@ class _ManageOrdersPageState extends State<ManageOrdersPage> {
   }
 
   int _resolveAddonPriceFromDb(
-    String rawLabel, {
-    required int multiplier,
-    required int fallback,
-  }) {
+      String rawLabel, {
+        required int multiplier,
+        required int fallback,
+      }) {
     final cleaned = rawLabel
         .replaceAll(RegExp(r'\s*\(.*?\)\s*'), '')
         .trim()
         .toLowerCase();
     final unitPrice = _addonPricesByName[cleaned];
     if (unitPrice == null) return fallback;
-    return unitPrice * multiplier;
+    return _toInt(unitPrice) * multiplier;
   }
 
   List _buildAddonBreakdown(AdminOrderModel order) {
@@ -489,26 +722,24 @@ class _ManageOrdersPageState extends State<ManageOrdersPage> {
   void _showConfirmPriceDialog(AdminOrderModel order) {
     final String category = _detectServiceCategory(order.rawServiceName);
     final List addonItems = _buildAddonBreakdown(order);
-    final int addonExtra = addonItems.fold<int>(
-      0,
-      (sum, item) => sum + (item['amount'] as int),
-    );
+    int addonExtra = 0;
+    for (final item in addonItems) {
+      addonExtra += _toInt(item['amount']);
+    }
 
-    // State khusus Kiloan
     int effectiveWeight = order.weightOrQty < 7 ? 7 : order.weightOrQty;
     double? lastInputWeight = effectiveWeight.toDouble();
     final TextEditingController weightController = TextEditingController(
       text: effectiveWeight.toString(),
     );
 
-    // State khusus Bed Cover & Boneka
     final List sizeOptions = category == 'bedcover'
         ? _bedCoverSizeList
         : (category == 'boneka' ? _bonekaSizeList : []);
     String selectedSizeName =
-        sizeOptions.isNotEmpty ? sizeOptions.first['name'].toString() : 'Sedang';
+    sizeOptions.isNotEmpty ? sizeOptions.first['name'].toString() : 'Sedang';
     int selectedSizePrice =
-        sizeOptions.isNotEmpty ? (sizeOptions.first['price'] as int) : 0;
+    sizeOptions.isNotEmpty ? _toInt(sizeOptions.first['price']) : 0;
 
     if (sizeOptions.isNotEmpty) {
       for (final opt in sizeOptions) {
@@ -516,33 +747,33 @@ class _ManageOrdersPageState extends State<ManageOrdersPage> {
             .toLowerCase()
             .contains(opt['name'].toString().toLowerCase())) {
           selectedSizeName = opt['name'].toString();
-          selectedSizePrice = opt['price'] as int;
+          selectedSizePrice = _toInt(opt['price']);
           break;
         }
       }
     }
 
-    // State khusus Satuan
-    String selectedSatuanName =
-        order.rawServiceName.replaceFirst(RegExp(r'^Satuan:\s*', caseSensitive: false), '').trim();
+    String selectedSatuanName = order.rawServiceName
+        .replaceFirst(RegExp(r'^Satuan:\s*', caseSensitive: false), '')
+        .trim();
     int selectedSatuanPrice = (order.numericPrice - addonExtra) > 0
         ? (order.numericPrice - addonExtra)
         : 0;
 
     if (category == 'satuan' && _satuanItemsList.isNotEmpty) {
-          Map<String, dynamic>? matched;
-          for (final item in _satuanItemsList) {
-            if (selectedSatuanName
-                .toLowerCase()
-                .contains(item['name'].toString().toLowerCase())) {
-              matched = item;
-              break;
-            }
-          }
-          final selectedItem = matched ?? _satuanItemsList.first;
-          selectedSatuanName = selectedItem['name'].toString();
-          selectedSatuanPrice = selectedItem['price'] as int;
+      dynamic matched;
+      for (final item in _satuanItemsList) {
+        if (selectedSatuanName
+            .toLowerCase()
+            .contains(item['name'].toString().toLowerCase())) {
+          matched = item;
+          break;
         }
+      }
+      final selectedItem = matched ?? _satuanItemsList.first;
+      selectedSatuanName = selectedItem['name'].toString();
+      selectedSatuanPrice = _toInt(selectedItem['price']);
+    }
 
     int computeBaseSubtotal() {
       if (category == 'kiloan') return effectiveWeight * _kiloanRatePerKg;
@@ -585,11 +816,11 @@ class _ManageOrdersPageState extends State<ManageOrdersPage> {
             String baseLineLabel;
             if (category == 'kiloan') {
               baseLineLabel = (lastInputWeight != null && lastInputWeight! < 7)
-                  ? 'Kiloan (${lastInputWeight} kg ➔ min. 7 kg × ${AdminOrderModel._formatRupiah(_kiloanRatePerKg)})'
+                  ? 'Kiloan ($lastInputWeight kg -> min. 7 kg x ${AdminOrderModel._formatRupiah(_kiloanRatePerKg)})'
                   : (lastInputWeight != null &&
-                          lastInputWeight != effectiveWeight.toDouble())
-                      ? 'Kiloan (${lastInputWeight} kg ➔ bulat $effectiveWeight kg × ${AdminOrderModel._formatRupiah(_kiloanRatePerKg)})'
-                      : 'Kiloan ($effectiveWeight kg × ${AdminOrderModel._formatRupiah(_kiloanRatePerKg)})';
+                  lastInputWeight != effectiveWeight.toDouble())
+                  ? 'Kiloan ($lastInputWeight kg -> bulat $effectiveWeight kg x ${AdminOrderModel._formatRupiah(_kiloanRatePerKg)})'
+                  : 'Kiloan ($effectiveWeight kg x ${AdminOrderModel._formatRupiah(_kiloanRatePerKg)})';
             } else if (category == 'bedcover') {
               baseLineLabel = 'Bed Cover - $selectedSizeName (1 pcs)';
             } else if (category == 'boneka') {
@@ -615,10 +846,9 @@ class _ManageOrdersPageState extends State<ManageOrdersPage> {
                   mainAxisSize: MainAxisSize.min,
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    // 1. KILOAN
                     if (category == 'kiloan') ...[
                       Text(
-                        'Tarif ${AdminOrderModel._formatRupiah(_kiloanRatePerKg)}/kg (min. 7 kg). Desimal 0,1–0,4 ke bawah; 0,5+ ke atas.',
+                        'Tarif ${AdminOrderModel._formatRupiah(_kiloanRatePerKg)}/kg (min. 7 kg). Desimal 0,1-0,4 ke bawah; 0,5+ ke atas.',
                         style: GoogleFonts.poppins(
                           fontSize: 11,
                           color: Colors.grey.shade700,
@@ -643,9 +873,7 @@ class _ManageOrdersPageState extends State<ManageOrdersPage> {
                         style: GoogleFonts.poppins(fontSize: 13),
                       ),
                       const SizedBox(height: 12),
-                    ]
-                    // 2. BED COVER & BONEKA (Admin pilih ukuran)
-                    else if (category == 'bedcover' || category == 'boneka') ...[
+                    ] else if (category == 'bedcover' || category == 'boneka') ...[
                       Text(
                         'Pilih Ukuran ${category == 'bedcover' ? 'Bed Cover' : 'Boneka'} (1 pcs):',
                         style: GoogleFonts.poppins(
@@ -660,7 +888,7 @@ class _ManageOrdersPageState extends State<ManageOrdersPage> {
                         runSpacing: 8,
                         children: sizeOptions.map((opt) {
                           final String sName = opt['name'].toString();
-                          final int sPrice = opt['price'] as int;
+                          final int sPrice = _toInt(opt['price']);
                           final bool isSelected = sName == selectedSizeName;
 
                           return ChoiceChip(
@@ -689,9 +917,7 @@ class _ManageOrdersPageState extends State<ManageOrdersPage> {
                         }).toList(),
                       ),
                       const SizedBox(height: 12),
-                    ]
-                    // 3. LAUNDRY SATUAN (Dari database satuan_items)
-                    else ...[
+                    ] else ...[
                       Text(
                         'Item Laundry Satuan (1 pcs):',
                         style: GoogleFonts.poppins(
@@ -702,8 +928,8 @@ class _ManageOrdersPageState extends State<ManageOrdersPage> {
                       ),
                       const SizedBox(height: 8),
                       if (_satuanItemsList.isNotEmpty)
-                        DropdownButtonFormField<String>(
-                          value: selectedSatuanName,
+                        DropdownButtonFormField(
+                          initialValue: selectedSatuanName,
                           isExpanded: true,
                           decoration: InputDecoration(
                             contentPadding: const EdgeInsets.symmetric(
@@ -720,8 +946,8 @@ class _ManageOrdersPageState extends State<ManageOrdersPage> {
                           ),
                           items: _satuanItemsList.map((item) {
                             final iName = item['name'].toString();
-                            final iPrice = item['price'] as int;
-                            return DropdownMenuItem<String>(
+                            final iPrice = _toInt(item['price']);
+                            return DropdownMenuItem(
                               value: iName,
                               child: Text(
                                 '$iName (${AdminOrderModel._formatRupiah(iPrice)})',
@@ -731,11 +957,11 @@ class _ManageOrdersPageState extends State<ManageOrdersPage> {
                           onChanged: (val) {
                             if (val == null) return;
                             final found = _satuanItemsList.firstWhere(
-                              (e) => e['name'] == val,
+                                  (e) => e['name'] == val,
                             );
                             setDialogState(() {
-                              selectedSatuanName = val;
-                              selectedSatuanPrice = found['price'] as int;
+                              selectedSatuanName = val.toString();
+                              selectedSatuanPrice = _toInt(found['price']);
                               syncAutoPrice();
                             });
                           },
@@ -743,7 +969,6 @@ class _ManageOrdersPageState extends State<ManageOrdersPage> {
                       const SizedBox(height: 12),
                     ],
 
-                    // Kotak Rincian Perhitungan
                     Container(
                       width: double.infinity,
                       padding: const EdgeInsets.all(10),
@@ -772,7 +997,7 @@ class _ManageOrdersPageState extends State<ManageOrdersPage> {
                             Padding(
                               padding: const EdgeInsets.only(top: 2),
                               child: Text(
-                                '• Tanpa tambahan add-on',
+                                '- Tanpa tambahan add-on',
                                 style: GoogleFonts.poppins(
                                   fontSize: 10.5,
                                   color: Colors.grey.shade600,
@@ -781,9 +1006,9 @@ class _ManageOrdersPageState extends State<ManageOrdersPage> {
                             )
                           else
                             ...addonItems.map(
-                              (item) => _buildDialogBreakdownRow(
+                                  (item) => _buildDialogBreakdownRow(
                                 item['label'].toString(),
-                                '+${AdminOrderModel._formatRupiah(item['amount'] as int)}',
+                                '+${AdminOrderModel._formatRupiah(_toInt(item['amount']))}',
                               ),
                             ),
                           const Divider(height: 12),
@@ -834,7 +1059,7 @@ class _ManageOrdersPageState extends State<ManageOrdersPage> {
                   ),
                   onPressed: () async {
                     final digitsOnly =
-                        priceController.text.replaceAll(RegExp(r'[^0-9]'), '');
+                    priceController.text.replaceAll(RegExp(r'[^0-9]'), '');
                     final int parsedPrice = int.tryParse(digitsOnly) ?? 0;
 
                     if (parsedPrice <= 0) {
@@ -854,7 +1079,7 @@ class _ManageOrdersPageState extends State<ManageOrdersPage> {
                     }
 
                     final int updatedWeight =
-                        category == 'kiloan' ? effectiveWeight : 1;
+                    category == 'kiloan' ? effectiveWeight : 1;
                     String updatedServiceName = order.rawServiceName;
                     if (category == 'bedcover') {
                       updatedServiceName = 'Bed Cover ($selectedSizeName)';
@@ -888,14 +1113,17 @@ class _ManageOrdersPageState extends State<ManageOrdersPage> {
                             AdminOrderModel._formatRupiah(parsedPrice);
                         order.isPriceLocked = true;
                         order.status = 'Menunggu Pembayaran';
+                        _markOrderAsRecentlyAdvanced(order.dbId);
+                        _syncFilterToNextStatus('Menunggu Pembayaran');
                       });
 
+                      ScaffoldMessenger.of(context).hideCurrentSnackBar();
                       ScaffoldMessenger.of(context).showSnackBar(
                         SnackBar(
                           backgroundColor: const Color(0xFF16A34A),
-                          duration: const Duration(seconds: 2),
+                          duration: _snackBarDuration,
                           content: Text(
-                            'Tagihan dikonfirmasi (${order.finalPrice}) & siap dibayar customer.',
+                            'Tagihan dikonfirmasi (${order.finalPrice}) & pindah ke Menunggu Pembayaran.',
                             style: GoogleFonts.poppins(
                               fontSize: 12,
                               color: Colors.white,
@@ -933,10 +1161,10 @@ class _ManageOrdersPageState extends State<ManageOrdersPage> {
   }
 
   Widget _buildDialogBreakdownRow(
-    String label,
-    String value, {
-    bool isBold = false,
-  }) {
+      String label,
+      String value, {
+        bool isBold = false,
+      }) {
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 2),
       child: Row(
@@ -975,7 +1203,7 @@ class _ManageOrdersPageState extends State<ManageOrdersPage> {
       builder: (context) {
         return AlertDialog(
           shape:
-              RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+          RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
           title: Text(
             'Detail Pesanan (${order.id})',
             style: GoogleFonts.poppins(
@@ -1032,13 +1260,13 @@ class _ManageOrdersPageState extends State<ManageOrdersPage> {
                           color: const Color(0xFF1F3A6E))),
                   const SizedBox(height: 4),
                   ...order.summary.biaya.map((item) => Padding(
-                        padding: const EdgeInsets.only(bottom: 2),
-                        child: Text(
-                          '${item.label}: ${item.amount}',
-                          style: GoogleFonts.poppins(
-                              fontSize: 11, color: Colors.grey.shade700),
-                        ),
-                      )),
+                    padding: const EdgeInsets.only(bottom: 2),
+                    child: Text(
+                      '${item.label}: ${item.amount}',
+                      style: GoogleFonts.poppins(
+                          fontSize: 11, color: Colors.grey.shade700),
+                    ),
+                  )),
                   const Divider(height: 16),
                   Row(
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -1071,6 +1299,8 @@ class _ManageOrdersPageState extends State<ManageOrdersPage> {
 
   @override
   Widget build(BuildContext context) {
+    final visibleOrders = _getFilteredOrders();
+
     return Scaffold(
       backgroundColor: const Color(0xFFF7FBFD),
       appBar: AppBar(
@@ -1084,11 +1314,7 @@ class _ManageOrdersPageState extends State<ManageOrdersPage> {
         ),
         title: Text(
           'Manajemen Pesanan',
-          style: GoogleFonts.poppins(
-            fontSize: 18,
-            fontWeight: FontWeight.w700,
-            color: const Color(0xFF1F3A6E),
-          ),
+          style: _appBarTitleStyle,
         ),
         actions: [
           IconButton(
@@ -1105,63 +1331,49 @@ class _ManageOrdersPageState extends State<ManageOrdersPage> {
         children: [
           Container(
             padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
-            color: const Color(0xFFD6EFFB).withOpacity(0.4),
+            color: const Color(0xFFEAF6FC),
             child: TextField(
               controller: _searchController,
               decoration: InputDecoration(
                 hintText: 'Cari ID Pesanan atau Nama Cust...',
-                hintStyle: GoogleFonts.poppins(
-                    fontSize: 12.5, color: Colors.grey.shade500),
+                hintStyle: _searchHintStyle,
                 prefixIcon: const Icon(Icons.search,
                     color: Color(0xFF1F3A6E), size: 20),
                 filled: true,
                 fillColor: Colors.white,
                 contentPadding:
-                    const EdgeInsets.symmetric(vertical: 0, horizontal: 16),
+                const EdgeInsets.symmetric(vertical: 0, horizontal: 16),
                 border: OutlineInputBorder(
                   borderRadius: BorderRadius.circular(24),
                   borderSide: BorderSide.none,
                 ),
               ),
-              style: GoogleFonts.poppins(
-                  fontSize: 13, color: const Color(0xFF1F3A6E)),
+              style: _searchInputStyle,
             ),
           ),
           Container(
             padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-            color: const Color(0xFFD6EFFB).withOpacity(0.4),
+            color: const Color(0xFFEAF6FC),
             child: SingleChildScrollView(
+              controller: _filterScrollController,
               scrollDirection: Axis.horizontal,
               child: Row(
-                children: [
-                  'Semua',
-                  'Penjemputan',
-                  'Pesanan Masuk',
-                  'Konfirmasi Harga',
-                  'Menunggu Pembayaran',
-                  'Waiting',
-                  'Diproses',
-                  'Pengantaran',
-                  'Menunggu Pengambilan',
-                  'Selesai'
-                ].map((filter) {
-                  final isSelected = _activeFilter == filter;
+                children: _filterChips.map((filter) {
+                  final String filterLabel = filter.toString();
+                  final isSelected = _activeFilter == filterLabel;
                   return Padding(
                     padding: const EdgeInsets.only(right: 8),
                     child: ChoiceChip(
-                      label: Text(filter),
+                      label: Text(filterLabel),
                       selected: isSelected,
                       selectedColor: const Color(0xFF1F3A6E),
                       backgroundColor: Colors.white,
-                      labelStyle: GoogleFonts.poppins(
-                        fontSize: 11,
-                        fontWeight:
-                            isSelected ? FontWeight.w600 : FontWeight.w400,
-                        color:
-                            isSelected ? Colors.white : const Color(0xFF1F3A6E),
-                      ),
+                      labelStyle:
+                      isSelected ? _chipSelectedStyle : _chipUnselectedStyle,
                       onSelected: (selected) {
-                        if (selected) setState(() => _activeFilter = filter);
+                        if (selected) {
+                          setState(() => _activeFilter = filterLabel);
+                        }
                       },
                     ),
                   );
@@ -1172,40 +1384,44 @@ class _ManageOrdersPageState extends State<ManageOrdersPage> {
           Expanded(
             child: _isLoading
                 ? const Center(
-                    child: CircularProgressIndicator(color: Color(0xFF1F3A6E)),
-                  )
+              child: CircularProgressIndicator(color: Color(0xFF1F3A6E)),
+            )
                 : RefreshIndicator(
-                    onRefresh: () async {
-                      await _fetchOrders();
-                      await _fetchPricingReferences();
-                    },
-                    color: const Color(0xFF1F3A6E),
-                    child: _filteredOrders.isEmpty
-                        ? ListView(
-                            children: [
-                              SizedBox(
-                                height:
-                                    MediaQuery.of(context).size.height * 0.5,
-                                child: Center(
-                                  child: Text(
-                                    'Tidak ada pesanan yang sesuai',
-                                    style: GoogleFonts.poppins(
-                                        fontSize: 13,
-                                        color: const Color(0xFF64748B)),
-                                  ),
-                                ),
-                              ),
-                            ],
-                          )
-                        : ListView.builder(
-                            padding: const EdgeInsets.all(16),
-                            itemCount: _filteredOrders.length,
-                            itemBuilder: (context, index) {
-                              final order = _filteredOrders[index];
-                              return _buildAdminOrderCard(order);
-                            },
-                          ),
+              onRefresh: () async {
+                await _fetchOrders();
+                await _fetchPricingReferences();
+              },
+              color: const Color(0xFF1F3A6E),
+              child: visibleOrders.isEmpty
+                  ? ListView(
+                children: [
+                  SizedBox(
+                    height:
+                    MediaQuery.of(context).size.height * 0.5,
+                    child: Center(
+                      child: Text(
+                        'Tidak ada pesanan yang sesuai',
+                        style: _emptyStateStyle,
+                      ),
+                    ),
                   ),
+                ],
+              )
+                  : ListView.builder(
+                controller: _listScrollController,
+                cacheExtent: 500,
+                padding: const EdgeInsets.all(16),
+                itemCount: visibleOrders.length,
+                itemBuilder: (context, index) {
+                  final order =
+                  visibleOrders[index] as AdminOrderModel;
+                  return KeyedSubtree(
+                    key: ValueKey(order.dbId),
+                    child: _buildAdminOrderCard(order),
+                  );
+                },
+              ),
+            ),
           ),
         ],
       ),
@@ -1213,31 +1429,36 @@ class _ManageOrdersPageState extends State<ManageOrdersPage> {
   }
 
   Widget _buildAdminOrderCard(AdminOrderModel order) {
-    String buttonText = 'Lanjut Tahap Berikutnya ➔';
+    final bool isHighlighted = _highlightedOrderIds.contains(order.dbId);
+
+    String buttonText = 'Lanjut Tahap Berikutnya ->';
     if (order.status == 'Penjemputan') {
-      buttonText = 'Selesai Jemput ➔';
+      buttonText = 'Selesai Jemput ->';
     } else if (order.status == 'Pesanan Masuk') {
-      buttonText = 'Cucian Diterima ➔';
+      buttonText = 'Cucian Diterima ->';
     } else if (order.status == 'Menunggu Pembayaran') {
-      buttonText = 'Konfirmasi Pembayaran ➔';
+      buttonText = 'Konfirmasi Pembayaran ->';
     } else if (order.status == 'Pengantaran' ||
         order.status == 'Menunggu Pengambilan') {
       buttonText = 'Selesai';
     }
 
+    final TextStyle statusStyle = order.status == 'Selesai'
+        ? _cardStatusDoneStyle
+        : order.status == 'Dibatalkan'
+        ? _cardStatusCancelStyle
+        : _cardStatusDefaultStyle;
+
     return Container(
       margin: const EdgeInsets.only(bottom: 16),
       decoration: BoxDecoration(
-        color: Colors.white,
+        color: isHighlighted ? const Color(0xFFF0F9FF) : Colors.white,
         borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: const Color(0xFFCBD5E1), width: 1),
-        boxShadow: [
-          BoxShadow(
-            color: const Color(0xFF1F3A6E).withOpacity(0.04),
-            blurRadius: 8,
-            offset: const Offset(0, 3),
-          ),
-        ],
+        border: Border.all(
+          color:
+          isHighlighted ? const Color(0xFF0284C7) : const Color(0xFFCBD5E1),
+          width: isHighlighted ? 1.6 : 1.0,
+        ),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -1252,34 +1473,29 @@ class _ManageOrdersPageState extends State<ManageOrdersPage> {
                   children: [
                     Text(
                       order.id,
-                      style: GoogleFonts.poppins(
-                        fontSize: 14,
-                        fontWeight: FontWeight.w700,
-                        color: const Color(0xFF1F3A6E),
-                      ),
+                      style: _cardIdStyle,
                     ),
                     const SizedBox(height: 1),
                     Text(
                       order.orderDate,
-                      style: GoogleFonts.poppins(
-                          fontSize: 10.5, color: Colors.grey.shade600),
+                      style: _cardDateStyle,
                     ),
                   ],
                 ),
                 Container(
                   padding:
-                      const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                  const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
                   decoration: BoxDecoration(
-                    color: const Color(0xFFE3EEF3),
+                    color: order.status == 'Selesai'
+                        ? const Color(0xFFDCFCE7)
+                        : order.status == 'Dibatalkan'
+                        ? const Color(0xFFFEE2E2)
+                        : const Color(0xFFE3EEF3),
                     borderRadius: BorderRadius.circular(20),
                   ),
                   child: Text(
                     order.status,
-                    style: GoogleFonts.poppins(
-                      fontSize: 10.5,
-                      fontWeight: FontWeight.w600,
-                      color: const Color(0xFF1F3A6E),
-                    ),
+                    style: statusStyle,
                   ),
                 ),
               ],
@@ -1298,17 +1514,12 @@ class _ManageOrdersPageState extends State<ManageOrdersPage> {
                     children: [
                       Text(
                         order.summary.jenisLaundry,
-                        style: GoogleFonts.poppins(
-                          fontSize: 13.5,
-                          fontWeight: FontWeight.w700,
-                          color: const Color(0xFF1F3A6E),
-                        ),
+                        style: _cardServiceStyle,
                       ),
                       const SizedBox(height: 2),
                       Text(
                         'Pelanggan: ${order.customerName}',
-                        style: GoogleFonts.poppins(
-                            fontSize: 11.5, color: Colors.grey.shade600),
+                        style: _cardCustomerStyle,
                       ),
                     ],
                   ),
@@ -1318,16 +1529,11 @@ class _ManageOrdersPageState extends State<ManageOrdersPage> {
                   children: [
                     Text(
                       'Total Biaya',
-                      style: GoogleFonts.poppins(
-                          fontSize: 10, color: Colors.grey.shade600),
+                      style: _cardPriceLabelStyle,
                     ),
                     Text(
                       order.finalPrice,
-                      style: GoogleFonts.poppins(
-                        fontSize: 13.5,
-                        fontWeight: FontWeight.w700,
-                        color: const Color(0xFF1F3A6E),
-                      ),
+                      style: _cardPriceValueStyle,
                     ),
                   ],
                 ),
@@ -1347,37 +1553,29 @@ class _ManageOrdersPageState extends State<ManageOrdersPage> {
                     shape: RoundedRectangleBorder(
                         borderRadius: BorderRadius.circular(8)),
                     padding:
-                        const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                    const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
                   ),
                   child: Text(
                     'Detail Pesanan',
-                    style: GoogleFonts.poppins(
-                        fontSize: 11,
-                        fontWeight: FontWeight.w600,
-                        color: const Color(0xFF334155)),
+                    style: _cardDetailBtnStyle,
                   ),
                 ),
                 Row(
                   children: [
-                    if (!order.isPriceLocked &&
-                        order.status == 'Konfirmasi Harga')
+                    if (order.status == 'Konfirmasi Harga')
                       TextButton.icon(
                         onPressed: () => _showConfirmPriceDialog(order),
                         icon: const Icon(Icons.check_circle_outline,
                             size: 14, color: Color(0xFF263F73)),
-                        label: Text('Kunci Harga',
-                            style: GoogleFonts.poppins(
-                                fontSize: 10, color: const Color(0xFF263F73))),
+                        label: Text('Kunci Harga', style: _cardLockPriceStyle),
                         style: TextButton.styleFrom(
                             padding: const EdgeInsets.symmetric(horizontal: 8)),
                       ),
                     const SizedBox(width: 6),
-                    if (order.status != 'Selesai')
+                    if (order.status != 'Selesai' &&
+                        order.status != 'Dibatalkan')
                       ElevatedButton(
-                        onPressed: (!order.isPriceLocked &&
-                                order.status == 'Konfirmasi Harga')
-                            ? null
-                            : () => _advanceStatus(order),
+                        onPressed: () => _advanceStatus(order),
                         style: ElevatedButton.styleFrom(
                           backgroundColor: const Color(0xFF1F3A6E),
                           elevation: 0,
@@ -1388,10 +1586,7 @@ class _ManageOrdersPageState extends State<ManageOrdersPage> {
                         ),
                         child: Text(
                           buttonText,
-                          style: GoogleFonts.poppins(
-                              fontSize: 11,
-                              color: Colors.white,
-                              fontWeight: FontWeight.w600),
+                          style: _cardActionBtnStyle,
                         ),
                       )
                     else
@@ -1399,15 +1594,18 @@ class _ManageOrdersPageState extends State<ManageOrdersPage> {
                         padding: const EdgeInsets.symmetric(
                             horizontal: 10, vertical: 4),
                         decoration: BoxDecoration(
-                          color: Colors.green.shade100,
+                          color: order.status == 'Selesai'
+                              ? Colors.green.shade100
+                              : Colors.red.shade100,
                           borderRadius: BorderRadius.circular(6),
                         ),
                         child: Text(
-                          'Selesai 100%',
-                          style: GoogleFonts.poppins(
-                              fontSize: 11,
-                              fontWeight: FontWeight.w700,
-                              color: Colors.green.shade800),
+                          order.status == 'Selesai'
+                              ? 'Selesai 100%'
+                              : 'Dibatalkan',
+                          style: order.status == 'Selesai'
+                              ? _cardBadgeDoneStyle
+                              : _cardBadgeCancelStyle,
                         ),
                       ),
                   ],
@@ -1430,8 +1628,7 @@ class _ManageOrdersPageState extends State<ManageOrdersPage> {
             width: 70,
             child: Text(
               label,
-              style: GoogleFonts.poppins(
-                  fontSize: 10.5, color: Colors.grey.shade600),
+              style: _cardDateStyle,
             ),
           ),
           const Text(': ', style: TextStyle(color: Colors.grey)),
