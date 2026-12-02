@@ -93,7 +93,7 @@ class _HomePageState extends State<HomePage> {
         final serviceName = (row['service_name'] ?? 'Laundry').toString();
         final assetImg = _resolveServiceAsset(serviceName);
         final rawPaymentStatus =
-            (row['payment_status'] ?? '').toString().toLowerCase();
+        (row['payment_status'] ?? '').toString().toLowerCase();
 
         parsedOrders.add({
           'dbId': row['id'].toString(),
@@ -106,9 +106,9 @@ class _HomePageState extends State<HomePage> {
           'detergent': (row['detergent_name'] ?? '-').toString(),
           'pickupMethod': (row['pickup_method'] ?? 'Penjemputan').toString(),
           'deliveryMethod':
-              (row['delivery_method'] ?? 'Diantar Kurir').toString(),
+          (row['delivery_method'] ?? 'Diantar Kurir').toString(),
           'method':
-              '${row['pickup_method'] ?? '-'} • ${row['delivery_method'] ?? '-'}',
+          '${row['pickup_method'] ?? '-'} • ${row['delivery_method'] ?? '-'}',
           'address': (row['address'] ?? '-').toString(),
           'totalPrice': 'Rp ${row['total_price'] ?? 0}',
           'status': (row['status'] ?? 'Diproses').toString(),
@@ -162,7 +162,6 @@ class _HomePageState extends State<HomePage> {
       final updatedList = [];
       for (final raw in (response as List)) {
         final item = Map<String, dynamic>.from(raw as Map);
-        final name = (item['name'] ?? '').toString().toLowerCase();
         updatedList.add(item);
       }
 
@@ -195,7 +194,7 @@ class _HomePageState extends State<HomePage> {
     final int price = int.tryParse(rawPrice.toString()) ?? 0;
     final formattedNumber = price.toString().replaceAllMapped(
       RegExp(r'(\d{1,3})(?=(\d{3})+(?!\d))'),
-      (Match m) => '${m[1]}.',
+          (Match m) => '${m[1]}.',
     );
     final unit = (rawUnit ?? '').toString().trim();
     if (unit.isNotEmpty) {
@@ -223,33 +222,9 @@ class _HomePageState extends State<HomePage> {
     });
   }
 
-  Widget _buildStepNavButton({
-    required IconData icon,
-    required VoidCallback onTap,
-  }) {
-    return GestureDetector(
-      behavior: HitTestBehavior.opaque,
-      onTap: onTap,
-      child: Container(
-        width: 20,
-        height: 20,
-        decoration: BoxDecoration(
-          color: const Color(0xFFE0F2FE),
-          borderRadius: BorderRadius.circular(6),
-        ),
-        child: Icon(
-          icon,
-          size: 15,
-          color: const Color(0xFF0284C7),
-        ),
-      ),
-    );
-  }
-
   Widget _buildActiveOrderCard({
     Map<String, dynamic>? order,
     String? positionLabel,
-    bool showStepControls = false,
     bool isEmptyState = false,
   }) {
     return Material(
@@ -260,7 +235,7 @@ class _HomePageState extends State<HomePage> {
             : () => _navigateToStatusPesanan(order!),
         borderRadius: BorderRadius.circular(24),
         child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 15, vertical: 13),
+          padding: const EdgeInsets.symmetric(horizontal: 15, vertical: 12),
           decoration: BoxDecoration(
             color: Colors.white,
             borderRadius: BorderRadius.circular(24),
@@ -309,60 +284,16 @@ class _HomePageState extends State<HomePage> {
                     Row(
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
-                        Flexible(
-                          child: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Flexible(
-                                child: Text(
-                                  'Pesanan Aktif',
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: GoogleFonts.poppins(
-                                    fontSize: 14,
-                                    fontWeight: FontWeight.w700,
-                                    color: const Color(0xFF1B4E6C),
-                                  ),
-                                ),
-                              ),
-                              if (positionLabel != null) ...[
-                                const SizedBox(width: 6),
-                                if (showStepControls) ...[
-                                  _buildStepNavButton(
-                                    icon: Icons.chevron_left_rounded,
-                                    onTap: () =>
-                                        _goToOrderIndex(_currentOrderIndex - 1),
-                                  ),
-                                  const SizedBox(width: 4),
-                                ],
-                                Container(
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 6,
-                                    vertical: 1.5,
-                                  ),
-                                  decoration: BoxDecoration(
-                                    color: const Color(0xFFE0F2FE),
-                                    borderRadius: BorderRadius.circular(6),
-                                  ),
-                                  child: Text(
-                                    positionLabel,
-                                    style: GoogleFonts.poppins(
-                                      fontSize: 9.5,
-                                      fontWeight: FontWeight.w700,
-                                      color: const Color(0xFF0284C7),
-                                    ),
-                                  ),
-                                ),
-                                if (showStepControls) ...[
-                                  const SizedBox(width: 4),
-                                  _buildStepNavButton(
-                                    icon: Icons.chevron_right_rounded,
-                                    onTap: () =>
-                                        _goToOrderIndex(_currentOrderIndex + 1),
-                                  ),
-                                ],
-                              ],
-                            ],
+                        Expanded(
+                          child: Text(
+                            'Pesanan Aktif',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: GoogleFonts.poppins(
+                              fontSize: 14,
+                              fontWeight: FontWeight.w700,
+                              color: const Color(0xFF1B4E6C),
+                            ),
                           ),
                         ),
                         const SizedBox(width: 6),
@@ -425,18 +356,48 @@ class _HomePageState extends State<HomePage> {
                         height: 1.2,
                       ),
                     ),
-                    if (!isEmptyState)
-                      Text(
-                        order?['estimate']?.toString() ?? '-',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: GoogleFonts.poppins(
-                          fontSize: 11,
-                          fontWeight: FontWeight.w600,
-                          color: const Color(0xFF0284C7),
-                          height: 1.25,
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      crossAxisAlignment: CrossAxisAlignment.center,
+                      children: [
+                        Expanded(
+                          child: Text(
+                            isEmptyState
+                                ? ''
+                                : (order?['estimate']?.toString() ?? '-'),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: GoogleFonts.poppins(
+                              fontSize: 11,
+                              fontWeight: FontWeight.w600,
+                              color: const Color(0xFF0284C7),
+                              height: 1.25,
+                            ),
+                          ),
                         ),
-                      ),
+                        if (positionLabel != null) ...[
+                          const SizedBox(width: 8),
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 8,
+                              vertical: 2.5,
+                            ),
+                            decoration: BoxDecoration(
+                              color: const Color(0xFFE0F2FE),
+                              borderRadius: BorderRadius.circular(8),
+                            ),
+                            child: Text(
+                              positionLabel,
+                              style: GoogleFonts.poppins(
+                                fontSize: 10,
+                                fontWeight: FontWeight.w700,
+                                color: const Color(0xFF0284C7),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ],
+                    ),
                   ],
                 ),
               ),
@@ -466,7 +427,7 @@ class _HomePageState extends State<HomePage> {
       return Padding(
         padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 8),
         child: Container(
-          height: 144,
+          height: 154,
           decoration: BoxDecoration(
             color: Colors.white,
             borderRadius: BorderRadius.circular(24),
@@ -493,7 +454,7 @@ class _HomePageState extends State<HomePage> {
       return Padding(
         padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 8),
         child: SizedBox(
-          height: 144,
+          height: 154,
           child: _buildActiveOrderCard(isEmptyState: true),
         ),
       );
@@ -504,7 +465,7 @@ class _HomePageState extends State<HomePage> {
     return Column(
       children: [
         SizedBox(
-          height: 144,
+          height: 154,
           child: PageView.builder(
             controller: _orderPageController,
             physics: const BouncingScrollPhysics(),
@@ -514,7 +475,7 @@ class _HomePageState extends State<HomePage> {
             },
             itemBuilder: (context, index) {
               final order =
-                  Map<String, dynamic>.from(_activeOrders[index] as Map);
+              Map<String, dynamic>.from(_activeOrders[index] as Map);
               return Padding(
                 padding: const EdgeInsets.symmetric(
                   horizontal: 20,
@@ -523,8 +484,7 @@ class _HomePageState extends State<HomePage> {
                 child: _buildActiveOrderCard(
                   order: order,
                   positionLabel:
-                      hasMultiple ? '${index + 1}/${_activeOrders.length}' : null,
-                  showStepControls: hasMultiple,
+                  hasMultiple ? '${index + 1}/${_activeOrders.length}' : null,
                 ),
               );
             },
@@ -694,7 +654,7 @@ class _HomePageState extends State<HomePage> {
                             decoration: BoxDecoration(
                               shape: BoxShape.circle,
                               border:
-                                  Border.all(color: Colors.white, width: 2.5),
+                              Border.all(color: Colors.white, width: 2.5),
                               boxShadow: [
                                 BoxShadow(
                                   color: const Color(0xFF1B4E6C)
@@ -717,7 +677,7 @@ class _HomePageState extends State<HomePage> {
                   ),
                 ),
 
-                // Card Pesanan Aktif (Swipeable Carousel + Klik Panah/Dot)
+                // Card Pesanan Aktif (Swipeable Carousel + Klik Dot)
                 _buildActiveOrdersSection(),
 
                 // Sub-header Katalog Layanan
@@ -754,59 +714,59 @@ class _HomePageState extends State<HomePage> {
                   padding: const EdgeInsets.symmetric(horizontal: 20),
                   child: _isLoadingServices
                       ? const Center(
-                          child: Padding(
-                            padding: EdgeInsets.symmetric(vertical: 40),
-                            child: CircularProgressIndicator(
-                              color: Color(0xFF338CA8),
-                            ),
-                          ),
-                        )
+                    child: Padding(
+                      padding: EdgeInsets.symmetric(vertical: 40),
+                      child: CircularProgressIndicator(
+                        color: Color(0xFF338CA8),
+                      ),
+                    ),
+                  )
                       : _services.isEmpty
-                          ? Center(
-                              child: Padding(
-                                padding:
-                                    const EdgeInsets.symmetric(vertical: 32),
-                                child: Text(
-                                  'Belum ada layanan tersedia.',
-                                  style: GoogleFonts.poppins(
-                                    fontSize: 13,
-                                    color: const Color(0xFF64748B),
-                                  ),
-                                ),
-                              ),
-                            )
-                          : GridView.builder(
-                              shrinkWrap: true,
-                              physics: const NeverScrollableScrollPhysics(),
-                              itemCount: _services.length,
-                              gridDelegate:
-                                  const SliverGridDelegateWithFixedCrossAxisCount(
-                                crossAxisCount: 2,
-                                crossAxisSpacing: 14,
-                                mainAxisSpacing: 14,
-                                mainAxisExtent: 256,
-                              ),
-                              itemBuilder: (context, index) {
-                                final service = _services[index];
-                                final name =
-                                    (service['name'] ?? 'Layanan').toString();
-                                final subtitle =
-                                    (service['subtitle'] ?? '').toString();
-                                final formattedPrice = _formatServicePrice(
-                                  service['price'],
-                                  service['unit'],
-                                );
-                                final assetPath = _resolveServiceAsset(name);
+                      ? Center(
+                    child: Padding(
+                      padding:
+                      const EdgeInsets.symmetric(vertical: 32),
+                      child: Text(
+                        'Belum ada layanan tersedia.',
+                        style: GoogleFonts.poppins(
+                          fontSize: 13,
+                          color: const Color(0xFF64748B),
+                        ),
+                      ),
+                    ),
+                  )
+                      : GridView.builder(
+                    shrinkWrap: true,
+                    physics: const NeverScrollableScrollPhysics(),
+                    itemCount: _services.length,
+                    gridDelegate:
+                    const SliverGridDelegateWithFixedCrossAxisCount(
+                      crossAxisCount: 2,
+                      crossAxisSpacing: 14,
+                      mainAxisSpacing: 14,
+                      mainAxisExtent: 256,
+                    ),
+                    itemBuilder: (context, index) {
+                      final service = _services[index];
+                      final name =
+                      (service['name'] ?? 'Layanan').toString();
+                      final subtitle =
+                      (service['subtitle'] ?? '').toString();
+                      final formattedPrice = _formatServicePrice(
+                        service['price'],
+                        service['unit'],
+                      );
+                      final assetPath = _resolveServiceAsset(name);
 
-                                return _buildServiceCard(
-                                  title: name,
-                                  desc: subtitle,
-                                  price: formattedPrice,
-                                  imagePath: assetPath,
-                                  onTap: () => _navigateToBooking(name),
-                                );
-                              },
-                            ),
+                      return _buildServiceCard(
+                        title: name,
+                        desc: subtitle,
+                        price: formattedPrice,
+                        imagePath: assetPath,
+                        onTap: () => _navigateToBooking(name),
+                      );
+                    },
+                  ),
                 ),
                 const SizedBox(height: 30),
               ],
