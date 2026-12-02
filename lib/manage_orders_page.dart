@@ -164,8 +164,9 @@ class AdminOrderModel {
 class _ManageOrdersPageState extends State<ManageOrdersPage> {
   final _supabase = Supabase.instance.client;
 
-  static const Duration _highlightDuration = Duration(milliseconds: 1300);
-  static const Duration _snackBarDuration = Duration(milliseconds: 1000);
+  // Atur durasi highlight kartu dan snackbar secara terpisah sesuai kebutuhan
+  static const Duration _highlightDuration = Duration(milliseconds: 2500);
+  static const Duration _snackBarDuration = Duration(milliseconds: 2500);
 
   late final TextStyle _appBarTitleStyle = GoogleFonts.poppins(
     fontSize: 18,
@@ -339,6 +340,20 @@ class _ManageOrdersPageState extends State<ManageOrdersPage> {
   int _toInt(dynamic val, {int fallback = 0}) {
     if (val is num) return val.toInt();
     return int.tryParse((val ?? '').toString()) ?? fallback;
+  }
+
+  bool _skipsIroning(AdminOrderModel order) {
+    final serviceLower = order.rawServiceName.toLowerCase();
+    final treatmentLower = order.summary.pengerjaan.toLowerCase().trim();
+    return serviceLower.contains('boneka') ||
+        treatmentLower == 'cuci saja' ||
+        treatmentLower.contains('cuci saja');
+  }
+
+  String _nextStatusAfterWashingAndDrying(AdminOrderModel order) {
+    final bool isDelivery =
+    order.deliveryMethod.toLowerCase().contains('diantar kurir');
+    return isDelivery ? 'Pengantaran' : 'Menunggu Pengambilan';
   }
 
   void _markOrderAsRecentlyAdvanced(String dbId) {
@@ -577,10 +592,10 @@ class _ManageOrdersPageState extends State<ManageOrdersPage> {
     final current = order.status.trim();
     if (current == 'Penjemputan' || current == 'Pesanan Masuk') {
       return 'Konfirmasi Harga';
+    } else if (current == 'Pengeringan' && _skipsIroning(order)) {
+      return _nextStatusAfterWashingAndDrying(order);
     } else if (current == 'Penyetrikaan') {
-      final bool isDelivery =
-      order.deliveryMethod.toLowerCase().contains('diantar kurir');
-      return isDelivery ? 'Pengantaran' : 'Menunggu Pengambilan';
+      return _nextStatusAfterWashingAndDrying(order);
     } else if (current == 'Pengantaran' ||
         current == 'Menunggu Pengambilan') {
       return 'Selesai';
