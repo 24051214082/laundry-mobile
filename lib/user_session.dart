@@ -12,16 +12,22 @@ class UserSession {
   static String? phone;
   static String? address;
   static String? role;
+  static String? avatarUrl;
 
   static bool get isLoggedIn => userId != null && userId!.isNotEmpty;
 
   static void _syncToProfileStore() {
     final store = UserProfileStore.instance;
     store.update(
+      id: userId,
       name: (name != null && name!.isNotEmpty) ? name! : store.name,
       email: (email != null && email!.isNotEmpty) ? email! : store.email,
       phone: (phone != null && phone!.isNotEmpty) ? phone! : store.phone,
       address: (address != null && address!.isNotEmpty) ? address! : store.address,
+      role: role,
+      avatarUrl: (avatarUrl != null && avatarUrl!.isNotEmpty)
+          ? avatarUrl!
+          : store.avatarUrl,
     );
   }
 
@@ -32,6 +38,10 @@ class UserSession {
     phone = user['phone']?.toString();
     address = user['address']?.toString();
     role = user['role']?.toString();
+    final rawAvatar = user['avatar_url']?.toString().trim();
+    if (rawAvatar != null && rawAvatar.isNotEmpty) {
+      avatarUrl = rawAvatar;
+    }
 
     _syncToProfileStore();
     RealtimeNotifService.startListening();
@@ -52,6 +62,7 @@ class UserSession {
     phone = user['phone']?.toString();
     address = user['address']?.toString();
     role = user['role']?.toString();
+    avatarUrl = user['avatar_url']?.toString();
 
     _syncToProfileStore();
     if (isLoggedIn) {
@@ -67,6 +78,7 @@ class UserSession {
     phone = null;
     address = null;
     role = null;
+    avatarUrl = null;
 
     RealtimeNotifService.stopListening();
 

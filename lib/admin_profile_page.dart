@@ -297,50 +297,40 @@ class _AdminProfilePageState extends State<AdminProfilePage> {
     return Center(
       child: Column(
         children: [
-          Stack(
-            children: [
-              Container(
-                padding: const EdgeInsets.all(4),
-                decoration: BoxDecoration(
-                  color: Colors.white,
-                  shape: BoxShape.circle,
-                  boxShadow: [
-                    BoxShadow(
-                      color: _navy.withOpacity(0.12),
-                      blurRadius: 14,
-                      offset: const Offset(0, 4),
-                    ),
-                  ],
-                ),
-                child: Container(
-                  width: 84,
-                  height: 84,
-                  decoration: const BoxDecoration(
-                    color: Color(0xFF3B82F6),
-                    shape: BoxShape.circle,
-                  ),
-                  child:
-                      const Icon(Icons.person, color: Colors.white, size: 46),
-                ),
+          Container(
+            padding: const EdgeInsets.all(5),
+            decoration: BoxDecoration(
+              color: Colors.white,
+              shape: BoxShape.circle,
+              border: Border.all(
+                color: const Color(0xFFBAE6FD),
+                width: 2,
               ),
-              Positioned(
-                right: 2,
-                bottom: 2,
-                child: GestureDetector(
-                  onTap: () {},
-                  child: Container(
-                    padding: const EdgeInsets.all(6),
-                    decoration: BoxDecoration(
-                      color: _accent,
-                      shape: BoxShape.circle,
-                      border: Border.all(color: Colors.white, width: 2),
-                    ),
-                    child: const Icon(Icons.camera_alt_rounded,
-                        size: 13, color: Colors.white),
-                  ),
+              boxShadow: [
+                BoxShadow(
+                  color: _navy.withValues(alpha: 0.14),
+                  blurRadius: 16,
+                  offset: const Offset(0, 6),
                 ),
+              ],
+            ),
+            child: Container(
+              width: 88,
+              height: 88,
+              decoration: const BoxDecoration(
+                gradient: LinearGradient(
+                  colors: [Color(0xFF1F3A6E), Color(0xFF338CA8)],
+                  begin: Alignment.topLeft,
+                  end: Alignment.bottomRight,
+                ),
+                shape: BoxShape.circle,
               ),
-            ],
+              child: const Icon(
+                Icons.support_agent_rounded,
+                color: Colors.white,
+                size: 46,
+              ),
+            ),
           ),
           const SizedBox(height: 12),
           Row(
@@ -355,16 +345,27 @@ class _AdminProfilePageState extends State<AdminProfilePage> {
                 ),
               ),
               const SizedBox(width: 6),
-              const Icon(Icons.verified_rounded,
-                  size: 20, color: Color(0xFF3B82F6)),
+              const Icon(
+                Icons.verified_rounded,
+                size: 20,
+                color: Color(0xFF0284C7),
+              ),
             ],
           ),
-          const SizedBox(height: 2),
-          Text(
-            'Administrator',
-            style: GoogleFonts.poppins(
-              fontSize: 12,
-              color: const Color(0xFF64748B),
+          const SizedBox(height: 4),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 3),
+            decoration: BoxDecoration(
+              color: const Color(0xFFE0F2FE),
+              borderRadius: BorderRadius.circular(20),
+            ),
+            child: Text(
+              'Official Outlet Administrator',
+              style: GoogleFonts.poppins(
+                fontSize: 11,
+                fontWeight: FontWeight.w600,
+                color: _navy,
+              ),
             ),
           ),
         ],

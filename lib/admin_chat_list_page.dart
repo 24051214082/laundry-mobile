@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'admin_bottom_nav.dart';
+import 'user_profile_store.dart';
 
 class _C {
   static const headerBlue = Color(0xFFD6EFFB);
@@ -59,39 +60,55 @@ class _AdminChatListPageState extends State {
     return lower.isEmpty ||
         lower == 'customer' ||
         lower == 'pelanggan' ||
-        lower == 'user';
+        lower == 'user' ||
+        lower == 'admin';
   }
 
-  String _getInitials(String name) {
-    final parts = name.trim().split(RegExp(r'\s+'));
-    if (parts.isEmpty || parts.first.isEmpty) return 'P';
-    if (parts.length == 1) return parts.first[0].toUpperCase();
-    return '${parts.first[0]}${parts[1][0]}'.toUpperCase();
+  String _canonicalCustomerKey(String uid, String customerName) {
+    final cleanName = customerName.trim().toLowerCase();
+    if (cleanName.startsWith('nawa ') || cleanName == 'nawa') {
+      return 'person:nawa';
+    }
+    if (uid.isNotEmpty) return 'uid:$uid';
+    return 'name:$cleanName';
   }
 
   Future _loadAdminChats({bool showLoader = false}) async {
     if (showLoader && mounted) setState(() => _isLoading = true);
     try {
       final userNameById = {};
+      final userIdByName = {};
+      final userAvatarById = {};
+      final userAvatarByName = {};
+
       try {
         final usersRes = await _supabase
             .from('users')
-            .select('id, name, full_name, username, email');
+            .select('id, name, email, avatar_url');
         for (final row in usersRes) {
           final u = Map.from(row as Map);
           final uid = (u['id'] ?? '').toString().trim();
           if (uid.isEmpty) continue;
-          final rawName =
-              (u['name'] ?? u['full_name'] ?? u['username'] ?? '')
-                  .toString()
-                  .trim();
+
+          final rawName = (u['name'] ?? '').toString().trim();
+          final avatar = (u['avatar_url'] ?? '').toString().trim();
+
           if (!_isGenericName(rawName)) {
             userNameById[uid] = rawName;
+            userIdByName[rawName.toLowerCase()] = uid;
+            if (avatar.isNotEmpty) {
+              userAvatarByName[rawName.toLowerCase()] = avatar;
+            }
           } else {
             final email = (u['email'] ?? '').toString().trim();
             if (email.contains('@')) {
-              userNameById[uid] = email.split('@').first;
+              final alias = email.split('@').first;
+              userNameById[uid] = alias;
+              userIdByName[alias.toLowerCase()] = uid;
             }
+          }
+          if (avatar.isNotEmpty) {
+            userAvatarById[uid] = avatar;
           }
         }
       } catch (_) {}
@@ -106,11 +123,16 @@ class _AdminChatListPageState extends State {
           final code = (map['order_code'] ?? '').toString().trim();
           if (code.isEmpty) continue;
 
-          final uid = (map['user_id'] ?? '').toString().trim();
-          String cName = (map['customer_name'] ?? '').toString().trim();
-          if (_isGenericName(cName) && uid.isNotEmpty) {
-            cName = (userNameById[uid] ?? '').toString();
+          String uid = (map['user_id'] ?? '').toString().trim();
+          String rawCustName = (map['customer_name'] ?? '').toString().trim();
+
+          if (uid.isEmpty && !_isGenericName(rawCustName)) {
+            uid = (userIdByName[rawCustName.toLowerCase()] ?? '').toString();
           }
+
+          String cName = (uid.isNotEmpty && userNameById[uid] != null)
+              ? userNameById[uid].toString()
+              : rawCustName;
 
           final svc = (map['service_name'] ?? 'Laundry').toString();
           final spd = (map['speed'] ?? '').toString();
@@ -128,6 +150,66 @@ class _AdminChatListPageState extends State {
           .select()
           .order('created_at', ascending: false);
 
+      final ownerUidByOrderCode = {};
+      final ownerNameByOrderCode = {};
+      final aliasUidByOldName = {};
+
+      for (final row in msgRes) {
+        final m = Map.from(row as Map);
+        final code = (m['order_code'] ?? '').toString().trim();
+        if (code.isEmpty) continue;
+
+        final orderMeta = orderInfoByCode[code] is Map
+            ? Map.from(orderInfoByCode[code] as Map)
+            : {};
+
+        String uid = (ownerUidByOrderCode[code] ?? orderMeta['userId'] ?? '')
+            .toString()
+            .trim();
+        String cName =
+            (ownerNameByOrderCode[code] ?? orderMeta['customerName'] ?? '')
+                .toString()
+                .trim();
+
+        if (m['sender_role']?.toString() == 'customer') {
+          final sName = (m['sender_name'] ?? '').toString().trim();
+          if (!_isGenericName(sName)) {
+            final matchedUid =
+                (userIdByName[sName.toLowerCase()] ?? '').toString();
+            if (uid.isEmpty && matchedUid.isNotEmpty) {
+              uid = matchedUid;
+            }
+            if (_isGenericName(cName)) {
+              cName = sName;
+            }
+          }
+        }
+
+        if (uid.isNotEmpty) {
+          ownerUidByOrderCode[code] = uid;
+          if (userNameById[uid] != null) {
+            ownerNameByOrderCode[code] = userNameById[uid].toString();
+          }
+        } else if (!_isGenericName(cName) &&
+            ownerNameByOrderCode[code] == null) {
+          ownerNameByOrderCode[code] = cName;
+        }
+      }
+
+      for (final row in msgRes) {
+        final m = Map.from(row as Map);
+        final code = (m['order_code'] ?? '').toString().trim();
+        final uid = (ownerUidByOrderCode[code] ?? '').toString().trim();
+        if (uid.isEmpty) continue;
+
+        if (m['sender_role']?.toString() == 'customer') {
+          final sName = (m['sender_name'] ?? '').toString().trim().toLowerCase();
+          if (!_isGenericName(sName)) {
+            aliasUidByOldName[sName] = uid;
+          }
+        }
+      }
+
       final customerGroups = {};
 
       for (final row in msgRes) {
@@ -138,29 +220,48 @@ class _AdminChatListPageState extends State {
         final orderMeta = orderInfoByCode[code] is Map
             ? Map.from(orderInfoByCode[code] as Map)
             : {};
-        final uid = (orderMeta['userId'] ?? '').toString().trim();
 
-        String customerName = (orderMeta['customerName'] ?? '').toString().trim();
-        if (_isGenericName(customerName) &&
-            m['sender_role']?.toString() == 'customer') {
-          final sName = (m['sender_name'] ?? '').toString().trim();
-          if (!_isGenericName(sName)) {
-            customerName = sName;
-          }
-        }
-        if (_isGenericName(customerName)) {
-          customerName = 'Pelanggan';
+        String uid = (ownerUidByOrderCode[code] ?? orderMeta['userId'] ?? '')
+            .toString()
+            .trim();
+
+        String rawSender = m['sender_role']?.toString() == 'customer'
+            ? (m['sender_name'] ?? '').toString().trim()
+            : '';
+
+        if (uid.isEmpty && !_isGenericName(rawSender)) {
+          uid = (aliasUidByOldName[rawSender.toLowerCase()] ??
+                  userIdByName[rawSender.toLowerCase()] ??
+                  '')
+              .toString();
         }
 
-        final String customerKey = uid.isNotEmpty
-            ? 'uid:$uid'
-            : 'name:${customerName.toLowerCase()}';
+        String customerName = (uid.isNotEmpty && userNameById[uid] != null)
+            ? userNameById[uid].toString()
+            : (ownerNameByOrderCode[code] ?? orderMeta['customerName'] ?? '')
+                .toString()
+                .trim();
+
+        if (_isGenericName(customerName) && !_isGenericName(rawSender)) {
+          customerName = rawSender;
+        }
+
+        if (uid.isEmpty && _isGenericName(customerName)) {
+          continue;
+        }
+
+        final String avatarUrl = (uid.isNotEmpty && userAvatarById[uid] != null)
+            ? userAvatarById[uid].toString()
+            : (userAvatarByName[customerName.toLowerCase()] ?? '').toString();
+
+        final String customerKey = _canonicalCustomerKey(uid, customerName);
 
         if (!customerGroups.containsKey(customerKey)) {
           customerGroups[customerKey] = {
             'customerKey': customerKey,
             'userId': uid,
             'customerName': customerName,
+            'avatarUrl': avatarUrl,
             'latestOrderCode': code,
             'latestServiceName':
                 (orderMeta['serviceName'] ?? 'Laundry').toString(),
@@ -179,6 +280,12 @@ class _AdminChatListPageState extends State {
         if (_isGenericName(group['customerName'].toString()) &&
             !_isGenericName(customerName)) {
           group['customerName'] = customerName;
+        }
+        if ((group['avatarUrl'] ?? '').toString().isEmpty &&
+            avatarUrl.isNotEmpty) {
+          group['avatarUrl'] = avatarUrl;
+          group['customerName'] = customerName;
+          if (uid.isNotEmpty) group['userId'] = uid;
         }
 
         final codes = group['orderCodes'] as List;
@@ -359,6 +466,8 @@ class _AdminChatListPageState extends State {
                                   (chat['unreadCount'] as int?) ?? 0;
                               final String customerName =
                                   chat['customerName'].toString();
+                              final String avatarUrl =
+                                  (chat['avatarUrl'] ?? '').toString();
                               final orderCodes = chat['orderCodes'] as List;
                               final String latestOrderCode =
                                   chat['latestOrderCode'].toString();
@@ -373,6 +482,7 @@ class _AdminChatListPageState extends State {
                                     arguments: {
                                       'customerName': customerName,
                                       'userId': chat['userId'],
+                                      'avatarUrl': avatarUrl,
                                       'orderId': latestOrderCode,
                                       'serviceName': chat['latestServiceName'],
                                       'status': chat['latestStatus'],
@@ -407,18 +517,10 @@ class _AdminChatListPageState extends State {
                                   ),
                                   child: Row(
                                     children: [
-                                      CircleAvatar(
-                                        radius: 25,
-                                        backgroundColor:
-                                            const Color(0xFF338CA8),
-                                        child: Text(
-                                          _getInitials(customerName),
-                                          style: GoogleFonts.poppins(
-                                            fontSize: 15,
-                                            fontWeight: FontWeight.w700,
-                                            color: Colors.white,
-                                          ),
-                                        ),
+                                      UserAvatarWidget(
+                                        avatarUrl: avatarUrl,
+                                        fallbackName: customerName,
+                                        size: 50,
                                       ),
                                       const SizedBox(width: 12),
                                       Expanded(

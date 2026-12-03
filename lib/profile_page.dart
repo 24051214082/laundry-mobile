@@ -1,6 +1,8 @@
+import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:google_fonts/google_fonts.dart';
+import 'package:image_picker/image_picker.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'app_bottom_nav.dart';
 import 'user_profile_store.dart';
@@ -26,6 +28,7 @@ class ProfilePage extends StatefulWidget {
 class _ProfilePageState extends State<ProfilePage> {
   final _formKey = GlobalKey<FormState>();
   final _store = UserProfileStore.instance;
+  final ImagePicker _picker = ImagePicker();
 
   late final TextEditingController _nameC;
   late final TextEditingController _phoneC;
@@ -36,6 +39,8 @@ class _ProfilePageState extends State<ProfilePage> {
   late String _savedPhone;
   late String _savedEmail;
   late String _savedAddress;
+  late String _savedAvatarUrl;
+  late String _selectedAvatarUrl;
 
   bool _isDirty = false;
   bool _isSaving = false;
@@ -56,12 +61,18 @@ class _ProfilePageState extends State<ProfilePage> {
         (UserSession.address != null && UserSession.address!.isNotEmpty)
             ? UserSession.address!
             : _store.address;
+    _savedAvatarUrl =
+        (UserSession.avatarUrl != null && UserSession.avatarUrl!.isNotEmpty)
+            ? UserSession.avatarUrl!
+            : _store.avatarUrl;
+    _selectedAvatarUrl = _savedAvatarUrl;
 
     _store.update(
       name: _savedName,
       phone: _savedPhone,
       email: _savedEmail,
       address: _savedAddress,
+      avatarUrl: _savedAvatarUrl,
     );
 
     _nameC = TextEditingController(text: _savedName);
@@ -94,12 +105,18 @@ class _ProfilePageState extends State<ProfilePage> {
       _savedPhone = UserSession.phone ?? _savedPhone;
       _savedEmail = UserSession.email ?? _savedEmail;
       _savedAddress = UserSession.address ?? _savedAddress;
+      final latestAvatar = (data['avatar_url'] ?? '').toString().trim();
+      if (latestAvatar.isNotEmpty) {
+        _savedAvatarUrl = latestAvatar;
+        _selectedAvatarUrl = latestAvatar;
+      }
 
       _store.update(
         name: _savedName,
         phone: _savedPhone,
         email: _savedEmail,
         address: _savedAddress,
+        avatarUrl: _savedAvatarUrl,
       );
 
       _nameC.text = _savedName;
@@ -124,8 +141,227 @@ class _ProfilePageState extends State<ProfilePage> {
     final dirty = _nameC.text.trim() != _savedName ||
         _phoneC.text.trim() != _savedPhone ||
         _emailC.text.trim() != _savedEmail ||
-        _addressC.text.trim() != _savedAddress;
+        _addressC.text.trim() != _savedAddress ||
+        _selectedAvatarUrl != _savedAvatarUrl;
     if (dirty != _isDirty) setState(() => _isDirty = dirty);
+  }
+
+  Future<void> _pickCustomPhoto() async {
+    try {
+      final XFile? picked = await _picker.pickImage(
+        source: ImageSource.gallery,
+        maxWidth: 320,
+        maxHeight: 320,
+        imageQuality: 72,
+      );
+      if (picked == null) return;
+
+      final bytes = await picked.readAsBytes();
+      if (bytes.length > 450 * 1024) {
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            behavior: SnackBarBehavior.floating,
+            backgroundColor: _C.danger,
+            content: Text(
+              'Ukuran foto terlalu besar. Pilih foto yang lebih ringan ya!',
+              style: GoogleFonts.poppins(fontSize: 12, color: Colors.white),
+            ),
+          ),
+        );
+        return;
+      }
+
+      final lowerName = picked.name.toLowerCase();
+      final mime = lowerName.endsWith('.png') ? 'image/png' : 'image/jpeg';
+      final dataUrl = 'data:$mime;base64,${base64Encode(bytes)}';
+
+      if (!mounted) return;
+      setState(() {
+        _selectedAvatarUrl = dataUrl;
+      });
+      _checkDirty();
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          behavior: SnackBarBehavior.floating,
+          backgroundColor: _C.danger,
+          content: Text(
+            'Gagal memilih foto: $e',
+            style: GoogleFonts.poppins(fontSize: 12, color: Colors.white),
+          ),
+        ),
+      );
+    }
+  }
+
+  void _showAvatarPickerSheet() {
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.white,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(26)),
+      ),
+      builder: (sheetContext) {
+        return SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(22, 14, 22, 24),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Center(
+                  child: Container(
+                    width: 42,
+                    height: 4,
+                    decoration: BoxDecoration(
+                      color: Colors.grey.shade300,
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 16),
+                Text(
+                  'Ganti Foto Profil',
+                  style: GoogleFonts.poppins(
+                    fontSize: 16.5,
+                    fontWeight: FontWeight.w700,
+                    color: _C.navy,
+                  ),
+                ),
+                Text(
+                  'Unggah foto dari galeri atau pilih avatar segar favoritmu',
+                  style: GoogleFonts.poppins(
+                    fontSize: 11.5,
+                    color: _C.textSub,
+                  ),
+                ),
+                const SizedBox(height: 16),
+                SizedBox(
+                  width: double.infinity,
+                  height: 46,
+                  child: OutlinedButton.icon(
+                    onPressed: () async {
+                      Navigator.pop(sheetContext);
+                      await _pickCustomPhoto();
+                    },
+                    icon: const Icon(
+                      Icons.photo_library_rounded,
+                      size: 19,
+                      color: _C.navy,
+                    ),
+                    label: Text(
+                      'Unggah Foto dari Galeri / File',
+                      style: GoogleFonts.poppins(
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w600,
+                        color: _C.navy,
+                      ),
+                    ),
+                    style: OutlinedButton.styleFrom(
+                      backgroundColor: const Color(0xFFF0F9FF),
+                      side: const BorderSide(
+                        color: Color(0xFF7DD3FC),
+                        width: 1.3,
+                      ),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(14),
+                      ),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 18),
+                Text(
+                  'Atau Pilih Avatar Buah & Segar:',
+                  style: GoogleFonts.poppins(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                    color: _C.navy,
+                  ),
+                ),
+                const SizedBox(height: 12),
+                GridView.builder(
+                  shrinkWrap: true,
+                  physics: const NeverScrollableScrollPhysics(),
+                  itemCount: UserProfileStore.presetAvatars.length,
+                  gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+                    crossAxisCount: 4,
+                    mainAxisSpacing: 12,
+                    crossAxisSpacing: 12,
+                    childAspectRatio: 0.86,
+                  ),
+                  itemBuilder: (context, index) {
+                    final opt = UserProfileStore.presetAvatars[index];
+                    final bool isSelected = _selectedAvatarUrl == opt.key;
+                    return GestureDetector(
+                      onTap: () {
+                        Navigator.pop(sheetContext);
+                        setState(() {
+                          _selectedAvatarUrl = opt.key;
+                        });
+                        _checkDirty();
+                      },
+                      child: AnimatedContainer(
+                        duration: const Duration(milliseconds: 180),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 6,
+                          vertical: 8,
+                        ),
+                        decoration: BoxDecoration(
+                          color: isSelected
+                              ? const Color(0xFFE0F2FE)
+                              : const Color(0xFFF8FAFC),
+                          borderRadius: BorderRadius.circular(16),
+                          border: Border.all(
+                            color: isSelected
+                                ? _C.navy
+                                : const Color(0xFFE2E8F0),
+                            width: isSelected ? 1.8 : 1,
+                          ),
+                        ),
+                        child: Column(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: [
+                            Container(
+                              width: 44,
+                              height: 44,
+                              decoration: BoxDecoration(
+                                color: opt.bgColor,
+                                shape: BoxShape.circle,
+                              ),
+                              alignment: Alignment.center,
+                              child: Text(
+                                opt.emoji,
+                                style: const TextStyle(fontSize: 24),
+                              ),
+                            ),
+                            const SizedBox(height: 5),
+                            Text(
+                              opt.label,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: GoogleFonts.poppins(
+                                fontSize: 10,
+                                fontWeight: isSelected
+                                    ? FontWeight.w700
+                                    : FontWeight.w500,
+                                color: _C.navy,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    );
+                  },
+                ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
   }
 
   Future<void> _saveProfile() async {
@@ -138,6 +374,7 @@ class _ProfilePageState extends State<ProfilePage> {
     final newPhone = _phoneC.text.trim();
     final newEmail = _emailC.text.trim().toLowerCase();
     final newAddress = _addressC.text.trim();
+    final newAvatar = _selectedAvatarUrl.trim();
     final uid = UserSession.userId;
 
     try {
@@ -149,6 +386,7 @@ class _ProfilePageState extends State<ProfilePage> {
               'phone': newPhone,
               'email': newEmail,
               'address': newAddress,
+              'avatar_url': newAvatar,
             })
             .eq('id', uid)
             .select()
@@ -162,12 +400,14 @@ class _ProfilePageState extends State<ProfilePage> {
       _savedPhone = newPhone;
       _savedEmail = newEmail;
       _savedAddress = newAddress;
+      _savedAvatarUrl = newAvatar;
 
       _store.update(
         name: newName,
         phone: newPhone,
         email: newEmail,
         address: newAddress,
+        avatarUrl: newAvatar,
       );
 
       setState(() => _isDirty = false);
@@ -178,7 +418,7 @@ class _ProfilePageState extends State<ProfilePage> {
           backgroundColor: _C.navy,
           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
           content: Text(
-            'Profil berhasil diperbarui',
+            'Profil & foto berhasil diperbarui',
             style: GoogleFonts.poppins(fontSize: 12.5, color: Colors.white),
           ),
         ),
@@ -483,26 +723,57 @@ class _ProfilePageState extends State<ProfilePage> {
   Widget _buildAvatar() {
     return Column(
       children: [
-        Container(
-          width: 96,
-          height: 96,
-          decoration: BoxDecoration(
-            shape: BoxShape.circle,
-            border: Border.all(color: _C.headerBlue, width: 3.5),
-            boxShadow: [
-              BoxShadow(
-                color: _C.navy.withOpacity(0.12),
-                blurRadius: 14,
-                offset: const Offset(0, 6),
+        GestureDetector(
+          onTap: _showAvatarPickerSheet,
+          child: Stack(
+            children: [
+              UserAvatarWidget(
+                avatarUrl: _selectedAvatarUrl,
+                fallbackName: _savedName,
+                size: 98,
+                borderWidth: 3.5,
+                borderColor: _C.headerBlue,
+                boxShadow: [
+                  BoxShadow(
+                    color: _C.navy.withValues(alpha: 0.12),
+                    blurRadius: 14,
+                    offset: const Offset(0, 6),
+                  ),
+                ],
+              ),
+              Positioned(
+                right: 2,
+                bottom: 2,
+                child: Container(
+                  padding: const EdgeInsets.all(7),
+                  decoration: BoxDecoration(
+                    color: _C.navy,
+                    shape: BoxShape.circle,
+                    border: Border.all(color: Colors.white, width: 2.2),
+                  ),
+                  child: const Icon(
+                    Icons.camera_alt_rounded,
+                    size: 14,
+                    color: Colors.white,
+                  ),
+                ),
               ),
             ],
-            image: DecorationImage(
-              image: NetworkImage(_store.avatarUrl),
-              fit: BoxFit.cover,
+          ),
+        ),
+        const SizedBox(height: 8),
+        GestureDetector(
+          onTap: _showAvatarPickerSheet,
+          child: Text(
+            'Ubah Foto / Pilih Avatar',
+            style: GoogleFonts.poppins(
+              fontSize: 11,
+              fontWeight: FontWeight.w600,
+              color: _C.tealAccent,
             ),
           ),
         ),
-        const SizedBox(height: 12),
+        const SizedBox(height: 6),
         Row(
           mainAxisSize: MainAxisSize.min,
           children: [

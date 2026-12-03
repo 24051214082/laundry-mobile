@@ -21,7 +21,6 @@ class _HomePageState extends State<HomePage> {
   bool _isFetchingOrders = false;
   Timer? _orderPollTimer;
 
-  // State dinamis untuk Katalog Layanan dari tabel 'services'
   var _services = [];
   bool _isLoadingServices = true;
 
@@ -93,7 +92,7 @@ class _HomePageState extends State<HomePage> {
         final serviceName = (row['service_name'] ?? 'Laundry').toString();
         final assetImg = _resolveServiceAsset(serviceName);
         final rawPaymentStatus =
-        (row['payment_status'] ?? '').toString().toLowerCase();
+            (row['payment_status'] ?? '').toString().toLowerCase();
 
         parsedOrders.add({
           'dbId': row['id'].toString(),
@@ -106,9 +105,9 @@ class _HomePageState extends State<HomePage> {
           'detergent': (row['detergent_name'] ?? '-').toString(),
           'pickupMethod': (row['pickup_method'] ?? 'Penjemputan').toString(),
           'deliveryMethod':
-          (row['delivery_method'] ?? 'Diantar Kurir').toString(),
+              (row['delivery_method'] ?? 'Diantar Kurir').toString(),
           'method':
-          '${row['pickup_method'] ?? '-'} • ${row['delivery_method'] ?? '-'}',
+              '${row['pickup_method'] ?? '-'} • ${row['delivery_method'] ?? '-'}',
           'address': (row['address'] ?? '-').toString(),
           'totalPrice': 'Rp ${row['total_price'] ?? 0}',
           'status': (row['status'] ?? 'Diproses').toString(),
@@ -148,7 +147,6 @@ class _HomePageState extends State<HomePage> {
     }
   }
 
-  // Ambil daftar layanan & harga dinamis dari tabel 'services'
   Future<void> _fetchServices() async {
     setState(() => _isLoadingServices = true);
     try {
@@ -176,7 +174,6 @@ class _HomePageState extends State<HomePage> {
     }
   }
 
-  // Pemetaan gambar lokal berdasarkan nama layanan di database
   String _resolveServiceAsset(String serviceName) {
     final lower = serviceName.toLowerCase();
     if (lower.contains('kiloan')) {
@@ -189,13 +186,12 @@ class _HomePageState extends State<HomePage> {
     return 'assets/laundrysatuan2.png';
   }
 
-  // Format angka harga ke format Rupiah (contoh: 20000 -> Rp 20.000/pcs)
   String _formatServicePrice(dynamic rawPrice, dynamic rawUnit) {
     final int price = int.tryParse(rawPrice.toString()) ?? 0;
     final formattedNumber = price.toString().replaceAllMapped(
-      RegExp(r'(\d{1,3})(?=(\d{3})+(?!\d))'),
+          RegExp(r'(\d{1,3})(?=(\d{3})+(?!\d))'),
           (Match m) => '${m[1]}.',
-    );
+        );
     final unit = (rawUnit ?? '').toString().trim();
     if (unit.isNotEmpty) {
       return 'Rp $formattedNumber/$unit';
@@ -240,12 +236,12 @@ class _HomePageState extends State<HomePage> {
             color: Colors.white,
             borderRadius: BorderRadius.circular(24),
             border: Border.all(
-              color: Colors.white.withOpacity(0.9),
+              color: Colors.white.withValues(alpha: 0.9),
               width: 1.5,
             ),
             boxShadow: [
               BoxShadow(
-                color: const Color(0xFF1B4E6C).withOpacity(0.09),
+                color: const Color(0xFF1B4E6C).withValues(alpha: 0.09),
                 blurRadius: 18,
                 offset: const Offset(0, 7),
               ),
@@ -432,12 +428,12 @@ class _HomePageState extends State<HomePage> {
             color: Colors.white,
             borderRadius: BorderRadius.circular(24),
             border: Border.all(
-              color: Colors.white.withOpacity(0.8),
+              color: Colors.white.withValues(alpha: 0.8),
               width: 1.5,
             ),
             boxShadow: [
               BoxShadow(
-                color: const Color(0xFF1B4E6C).withOpacity(0.08),
+                color: const Color(0xFF1B4E6C).withValues(alpha: 0.08),
                 blurRadius: 20,
                 offset: const Offset(0, 8),
               ),
@@ -475,7 +471,7 @@ class _HomePageState extends State<HomePage> {
             },
             itemBuilder: (context, index) {
               final order =
-              Map<String, dynamic>.from(_activeOrders[index] as Map);
+                  Map<String, dynamic>.from(_activeOrders[index] as Map);
               return Padding(
                 padding: const EdgeInsets.symmetric(
                   horizontal: 20,
@@ -483,8 +479,9 @@ class _HomePageState extends State<HomePage> {
                 ),
                 child: _buildActiveOrderCard(
                   order: order,
-                  positionLabel:
-                  hasMultiple ? '${index + 1}/${_activeOrders.length}' : null,
+                  positionLabel: hasMultiple
+                      ? '${index + 1}/${_activeOrders.length}'
+                      : null,
                 ),
               );
             },
@@ -511,7 +508,7 @@ class _HomePageState extends State<HomePage> {
                     decoration: BoxDecoration(
                       color: isActive
                           ? const Color(0xFF1B4E6C)
-                          : const Color(0xFF1B4E6C).withOpacity(0.25),
+                          : const Color(0xFF1B4E6C).withValues(alpha: 0.25),
                       borderRadius: BorderRadius.circular(99),
                     ),
                   ),
@@ -543,7 +540,6 @@ class _HomePageState extends State<HomePage> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                // Header Profil & Sapaan
                 Padding(
                   padding: const EdgeInsets.fromLTRB(24, 20, 24, 16),
                   child: Row(
@@ -596,7 +592,6 @@ class _HomePageState extends State<HomePage> {
                       ),
                       Row(
                         children: [
-                          // Tombol Notifikasi
                           GestureDetector(
                             onTap: () {
                               Navigator.pushNamed(
@@ -615,7 +610,7 @@ class _HomePageState extends State<HomePage> {
                                     boxShadow: [
                                       BoxShadow(
                                         color: const Color(0xFF1B4E6C)
-                                            .withOpacity(0.08),
+                                            .withValues(alpha: 0.08),
                                         blurRadius: 14,
                                         offset: const Offset(0, 4),
                                       ),
@@ -647,29 +642,30 @@ class _HomePageState extends State<HomePage> {
                             ),
                           ),
                           const SizedBox(width: 12),
-                          // Avatar Profil
-                          Container(
-                            width: 44,
-                            height: 44,
-                            decoration: BoxDecoration(
-                              shape: BoxShape.circle,
-                              border:
-                              Border.all(color: Colors.white, width: 2.5),
-                              boxShadow: [
-                                BoxShadow(
-                                  color: const Color(0xFF1B4E6C)
-                                      .withOpacity(0.12),
-                                  blurRadius: 14,
-                                  offset: const Offset(0, 4),
+                          ListenableBuilder(
+                            listenable: UserProfileStore.instance,
+                            builder: (context, _) {
+                              final store = UserProfileStore.instance;
+                              return GestureDetector(
+                                onTap: () =>
+                                    Navigator.pushNamed(context, '/profile'),
+                                child: UserAvatarWidget(
+                                  avatarUrl: store.avatarUrl,
+                                  fallbackName: store.name,
+                                  size: 44,
+                                  borderWidth: 2.5,
+                                  borderColor: Colors.white,
+                                  boxShadow: [
+                                    BoxShadow(
+                                      color: const Color(0xFF1B4E6C)
+                                          .withValues(alpha: 0.12),
+                                      blurRadius: 14,
+                                      offset: const Offset(0, 4),
+                                    ),
+                                  ],
                                 ),
-                              ],
-                              image: const DecorationImage(
-                                image: NetworkImage(
-                                  'https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=200&q=80',
-                                ),
-                                fit: BoxFit.cover,
-                              ),
-                            ),
+                              );
+                            },
                           ),
                         ],
                       ),
@@ -677,10 +673,8 @@ class _HomePageState extends State<HomePage> {
                   ),
                 ),
 
-                // Card Pesanan Aktif (Swipeable Carousel + Klik Dot)
                 _buildActiveOrdersSection(),
 
-                // Sub-header Katalog Layanan
                 Padding(
                   padding: const EdgeInsets.fromLTRB(24, 20, 24, 12),
                   child: Row(
@@ -709,64 +703,63 @@ class _HomePageState extends State<HomePage> {
                   ),
                 ),
 
-                // Grid Katalog Layanan Dinamis dari Supabase ('services')
                 Padding(
                   padding: const EdgeInsets.symmetric(horizontal: 20),
                   child: _isLoadingServices
                       ? const Center(
-                    child: Padding(
-                      padding: EdgeInsets.symmetric(vertical: 40),
-                      child: CircularProgressIndicator(
-                        color: Color(0xFF338CA8),
-                      ),
-                    ),
-                  )
+                          child: Padding(
+                            padding: EdgeInsets.symmetric(vertical: 40),
+                            child: CircularProgressIndicator(
+                              color: Color(0xFF338CA8),
+                            ),
+                          ),
+                        )
                       : _services.isEmpty
-                      ? Center(
-                    child: Padding(
-                      padding:
-                      const EdgeInsets.symmetric(vertical: 32),
-                      child: Text(
-                        'Belum ada layanan tersedia.',
-                        style: GoogleFonts.poppins(
-                          fontSize: 13,
-                          color: const Color(0xFF64748B),
-                        ),
-                      ),
-                    ),
-                  )
-                      : GridView.builder(
-                    shrinkWrap: true,
-                    physics: const NeverScrollableScrollPhysics(),
-                    itemCount: _services.length,
-                    gridDelegate:
-                    const SliverGridDelegateWithFixedCrossAxisCount(
-                      crossAxisCount: 2,
-                      crossAxisSpacing: 14,
-                      mainAxisSpacing: 14,
-                      mainAxisExtent: 256,
-                    ),
-                    itemBuilder: (context, index) {
-                      final service = _services[index];
-                      final name =
-                      (service['name'] ?? 'Layanan').toString();
-                      final subtitle =
-                      (service['subtitle'] ?? '').toString();
-                      final formattedPrice = _formatServicePrice(
-                        service['price'],
-                        service['unit'],
-                      );
-                      final assetPath = _resolveServiceAsset(name);
+                          ? Center(
+                              child: Padding(
+                                padding:
+                                    const EdgeInsets.symmetric(vertical: 32),
+                                child: Text(
+                                  'Belum ada layanan tersedia.',
+                                  style: GoogleFonts.poppins(
+                                    fontSize: 13,
+                                    color: const Color(0xFF64748B),
+                                  ),
+                                ),
+                              ),
+                            )
+                          : GridView.builder(
+                              shrinkWrap: true,
+                              physics: const NeverScrollableScrollPhysics(),
+                              itemCount: _services.length,
+                              gridDelegate:
+                                  const SliverGridDelegateWithFixedCrossAxisCount(
+                                crossAxisCount: 2,
+                                crossAxisSpacing: 14,
+                                mainAxisSpacing: 14,
+                                mainAxisExtent: 256,
+                              ),
+                              itemBuilder: (context, index) {
+                                final service = _services[index];
+                                final name =
+                                    (service['name'] ?? 'Layanan').toString();
+                                final subtitle =
+                                    (service['subtitle'] ?? '').toString();
+                                final formattedPrice = _formatServicePrice(
+                                  service['price'],
+                                  service['unit'],
+                                );
+                                final assetPath = _resolveServiceAsset(name);
 
-                      return _buildServiceCard(
-                        title: name,
-                        desc: subtitle,
-                        price: formattedPrice,
-                        imagePath: assetPath,
-                        onTap: () => _navigateToBooking(name),
-                      );
-                    },
-                  ),
+                                return _buildServiceCard(
+                                  title: name,
+                                  desc: subtitle,
+                                  price: formattedPrice,
+                                  imagePath: assetPath,
+                                  onTap: () => _navigateToBooking(name),
+                                );
+                              },
+                            ),
                 ),
                 const SizedBox(height: 30),
               ],
@@ -790,12 +783,12 @@ class _HomePageState extends State<HomePage> {
         color: Colors.white,
         borderRadius: BorderRadius.circular(20),
         border: Border.all(
-          color: Colors.white.withOpacity(0.8),
+          color: Colors.white.withValues(alpha: 0.8),
           width: 1.2,
         ),
         boxShadow: [
           BoxShadow(
-            color: const Color(0xFF1B4E6C).withOpacity(0.06),
+            color: const Color(0xFF1B4E6C).withValues(alpha: 0.06),
             blurRadius: 12,
             offset: const Offset(0, 4),
           ),
@@ -806,7 +799,6 @@ class _HomePageState extends State<HomePage> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            // Background Frame Pastel dengan Gambar Besar Langsung di Tengah
             Container(
               width: double.infinity,
               height: 76,
@@ -835,8 +827,6 @@ class _HomePageState extends State<HomePage> {
               ),
             ),
             const SizedBox(height: 8),
-
-            // Judul Layanan
             Text(
               title,
               maxLines: 1,
@@ -848,8 +838,6 @@ class _HomePageState extends State<HomePage> {
               ),
             ),
             const SizedBox(height: 2),
-
-            // Deskripsi
             Text(
               desc,
               maxLines: 2,
@@ -860,10 +848,7 @@ class _HomePageState extends State<HomePage> {
                 height: 1.2,
               ),
             ),
-
             const Spacer(),
-
-            // Start From & Harga
             Text(
               'Start from',
               style: GoogleFonts.poppins(
@@ -885,8 +870,6 @@ class _HomePageState extends State<HomePage> {
               ),
             ),
             const SizedBox(height: 8),
-
-            // Tombol "Pesan Sekarang"
             SizedBox(
               width: double.infinity,
               height: 32,

@@ -2,6 +2,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
+import 'user_profile_store.dart';
 
 class _C {
   static const headerBlue = Color(0xFFD6EFFB);
@@ -32,6 +33,7 @@ class _AdminChatRoomPageState extends State {
 
   String _customerName = 'Pelanggan';
   String _customerUserId = '';
+  String _customerAvatarUrl = '';
   String _activeOrderId = '';
   String _activeServiceName = 'Laundry';
   String _activeStatus = 'Diproses';
@@ -78,6 +80,7 @@ class _AdminChatRoomPageState extends State {
       }
 
       _customerUserId = (args['userId'] ?? '').toString().trim();
+      _customerAvatarUrl = (args['avatarUrl'] ?? '').toString().trim();
 
       final rawOrderId = args['orderId']?.toString().trim() ?? '';
       final rawService = args['serviceName']?.toString().trim() ?? 'Laundry';
@@ -118,8 +121,39 @@ class _AdminChatRoomPageState extends State {
       }
     }
 
+    _syncCustomerProfileAvatar();
     _fetchMessages(initialLoad: true);
     _markCustomerMessagesAsRead();
+  }
+
+  Future<void> _syncCustomerProfileAvatar() async {
+    try {
+      Map<String, dynamic>? row;
+      if (_customerUserId.isNotEmpty) {
+        final res = await _supabase
+            .from('users')
+            .select('name, avatar_url')
+            .eq('id', _customerUserId)
+            .maybeSingle();
+        if (res != null) row = Map<String, dynamic>.from(res);
+      } else if (_customerName.isNotEmpty &&
+          _customerName.toLowerCase() != 'pelanggan') {
+        final res = await _supabase
+            .from('users')
+            .select('name, avatar_url')
+            .ilike('name', _customerName)
+            .maybeSingle();
+        if (res != null) row = Map<String, dynamic>.from(res);
+      }
+
+      if (!mounted || row == null) return;
+      final fetchedAvatar = (row['avatar_url'] ?? '').toString().trim();
+      if (fetchedAvatar.isNotEmpty && fetchedAvatar != _customerAvatarUrl) {
+        setState(() {
+          _customerAvatarUrl = fetchedAvatar;
+        });
+      }
+    } catch (_) {}
   }
 
   @override
@@ -132,9 +166,8 @@ class _AdminChatRoomPageState extends State {
 
   Future _syncCustomerOrdersForAdmin() async {
     try {
-      final ordersRes = await _supabase
-          .from('orders')
-          .select('order_code, service_name, speed, status, customer_name, user_id');
+      final ordersRes = await _supabase.from('orders').select(
+          'order_code, service_name, speed, status, customer_name, user_id');
 
       final lowerCust = _customerName.trim().toLowerCase();
 
@@ -144,7 +177,8 @@ class _AdminChatRoomPageState extends State {
         if (code.isEmpty) continue;
 
         final uid = (map['user_id'] ?? '').toString().trim();
-        final cName = (map['customer_name'] ?? '').toString().trim().toLowerCase();
+        final cName =
+            (map['customer_name'] ?? '').toString().trim().toLowerCase();
 
         final belongsToThisCustomer =
             (_customerUserId.isNotEmpty && uid == _customerUserId) ||
@@ -155,6 +189,11 @@ class _AdminChatRoomPageState extends State {
                 _orderCodes.contains(code);
 
         if (!belongsToThisCustomer) continue;
+
+        if (_customerUserId.isEmpty && uid.isNotEmpty) {
+          _customerUserId = uid;
+          _syncCustomerProfileAvatar();
+        }
 
         final svc = (map['service_name'] ?? 'Laundry').toString();
         final spd = (map['speed'] ?? '').toString();
@@ -488,13 +527,6 @@ class _AdminChatRoomPageState extends State {
     );
   }
 
-  String _getInitials(String name) {
-    final parts = name.trim().split(RegExp(r'\s+'));
-    if (parts.isEmpty || parts.first.isEmpty) return 'P';
-    if (parts.length == 1) return parts.first[0].toUpperCase();
-    return '${parts.first[0]}${parts[1][0]}'.toUpperCase();
-  }
-
   @override
   Widget build(BuildContext context) {
     final reversedMessages = _messages.reversed.toList();
@@ -515,17 +547,12 @@ class _AdminChatRoomPageState extends State {
         titleSpacing: 0,
         title: Row(
           children: [
-            CircleAvatar(
-              radius: 19,
-              backgroundColor: _C.teal,
-              child: Text(
-                _getInitials(_customerName),
-                style: GoogleFonts.poppins(
-                  fontSize: 13,
-                  fontWeight: FontWeight.w700,
-                  color: Colors.white,
-                ),
-              ),
+            UserAvatarWidget(
+              avatarUrl: _customerAvatarUrl,
+              fallbackName: _customerName,
+              size: 38,
+              borderWidth: 1.5,
+              borderColor: Colors.white,
             ),
             const SizedBox(width: 10),
             Expanded(
@@ -719,8 +746,6 @@ class _AdminChatRoomPageState extends State {
               ],
             ),
           ),
-
-          // Daftar Pesan + Pembatas Tanggal di Tengah Layar
           Expanded(
             child: _isLoadingMessages
                 ? const Center(
@@ -773,7 +798,6 @@ class _AdminChatRoomPageState extends State {
                           final String msgService =
                               (meta['serviceName'] ?? '').toString();
 
-                          // Tampilkan pembatas tanggal di atas pesan pertama hari itu
                           bool showDateHeader = false;
                           if (currentDt != null) {
                             if (index == reversedMessages.length - 1) {
@@ -960,7 +984,6 @@ class _AdminChatRoomPageState extends State {
                         },
                       ),
           ),
-
           Container(
             height: 42,
             color: Colors.white,
