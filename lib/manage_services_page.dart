@@ -52,7 +52,22 @@ class _ManageServicesPageState extends State<ManageServicesPage> {
   @override
   void initState() {
     super.initState();
+    _kiloanController.addListener(_syncMinKiloanEstimate);
+    _minBeratKiloanController.addListener(_syncMinKiloanEstimate);
     _loadAllData();
+  }
+
+  void _syncMinKiloanEstimate() {
+    if (!mounted) return;
+    final rate = _parsePriceToInt(_kiloanController.text, fallback: 0);
+    final minKg = _parsePriceToInt(_minBeratKiloanController.text, fallback: 0);
+    if (rate > 0 && minKg > 0) {
+      final autoMinTotal = _formatThousands(rate * minKg);
+      if (_tarifMinKiloanController.text != autoMinTotal) {
+        _tarifMinKiloanController.text = autoMinTotal;
+      }
+    }
+    setState(() {});
   }
 
   String _formatThousands(dynamic value) {
@@ -71,25 +86,28 @@ class _ManageServicesPageState extends State<ManageServicesPage> {
   Future<void> _loadAllData() async {
     setState(() => _isLoading = true);
     try {
-      final results = await Future.wait([
-        _supabase.from('services').select('id, name, price'),
-        _supabase
-            .from('satuan_items')
-            .select('id, name, price')
-            .order('name', ascending: true),
-        _supabase
-            .from('addons')
-            .select('id, category, name, price, is_available')
-            .order('name', ascending: true),
-        _supabase
-            .from('service_sizes')
-            .select('id, category, size_name, price, sort_order')
-            .order('sort_order', ascending: true),
-      ]);
+      final servicesData =
+          await _supabase.from('services').select('id, name, price');
+      final satuanRaw = await _supabase
+          .from('satuan_items')
+          .select('id, name, price')
+          .order('name', ascending: true);
+      final addonsData = await _supabase
+          .from('addons')
+          .select('id, category, name, price, is_available')
+          .order('name', ascending: true);
+      final sizesData = await _supabase
+          .from('service_sizes')
+          .select('id, category, size_name, price, sort_order')
+          .order('sort_order', ascending: true);
+      final settingsRow = await _supabase
+          .from('service_settings')
+          .select()
+          .eq('id', 1)
+          .maybeSingle();
 
       if (!mounted) return;
 
-      final servicesData = List.from(results[0]);
       for (final row in servicesData) {
         final name = (row['name'] ?? '').toString().toLowerCase();
         final id = row['id'].toString();
@@ -110,7 +128,7 @@ class _ManageServicesPageState extends State<ManageServicesPage> {
         }
       }
 
-      final satuanData = List.from(results[1]).map((row) {
+      final satuanData = satuanRaw.map((row) {
         return {
           'id': row['id'].toString(),
           'name': (row['name'] ?? '').toString(),
@@ -118,7 +136,6 @@ class _ManageServicesPageState extends State<ManageServicesPage> {
         };
       }).toList();
 
-      final addonsData = List.from(results[2]);
       final List deterjen = [];
       final List pewangi = [];
 
@@ -137,7 +154,6 @@ class _ManageServicesPageState extends State<ManageServicesPage> {
         }
       }
 
-      final sizesData = List.from(results[3]);
       final List bedCoverSizes = [];
       final List bonekaSizes = [];
 
@@ -153,6 +169,17 @@ class _ManageServicesPageState extends State<ManageServicesPage> {
         } else if (cat == 'boneka') {
           bonekaSizes.add(mappedSize);
         }
+      }
+
+      if (settingsRow != null) {
+        _minBeratKiloanController.text =
+            (settingsRow['min_weight_kiloan'] ?? 7).toString();
+        _tarifMinKiloanController.text =
+            _formatThousands(settingsRow['min_price_kiloan'] ?? 21000);
+        _expressController.text =
+            _formatThousands(settingsRow['express_fee'] ?? 5000);
+        _setrikaController.text =
+            _formatThousands(settingsRow['iron_fee'] ?? 5000);
       }
 
       setState(() {
@@ -188,6 +215,8 @@ class _ManageServicesPageState extends State<ManageServicesPage> {
 
   @override
   void dispose() {
+    _kiloanController.removeListener(_syncMinKiloanEstimate);
+    _minBeratKiloanController.removeListener(_syncMinKiloanEstimate);
     _kiloanController.dispose();
     _satuanStartController.dispose();
     _bedCoverController.dispose();
@@ -777,40 +806,56 @@ class _ManageServicesPageState extends State<ManageServicesPage> {
     setState(() => _isSaving = true);
 
     try {
-      final List<Future> updates = [];
+      final int kiloanRate =
+          _parsePriceToInt(_kiloanController.text, fallback: 3000);
+      final int minWeight =
+          _parsePriceToInt(_minBeratKiloanController.text, fallback: 7);
+      final int minPrice = _parsePriceToInt(
+        _tarifMinKiloanController.text,
+        fallback: kiloanRate * minWeight,
+      );
+      final int expressFee =
+          _parsePriceToInt(_expressController.text, fallback: 5000);
+      final int ironFee =
+          _parsePriceToInt(_setrikaController.text, fallback: 5000);
 
       if (_kiloanId != null) {
-        updates.add(_supabase.from('services').update({
-          'price': _parsePriceToInt(_kiloanController.text, fallback: 3000),
-        }).eq('id', _kiloanId!));
+        await _supabase
+            .from('services')
+            .update({'price': kiloanRate}).eq('id', _kiloanId!);
       }
 
       if (_satuanId != null) {
-        updates.add(_supabase.from('services').update({
+        await _supabase.from('services').update({
           'price':
               _parsePriceToInt(_satuanStartController.text, fallback: 15000),
-        }).eq('id', _satuanId!));
+        }).eq('id', _satuanId!);
       }
 
       if (_bedCoverId != null) {
-        updates.add(_supabase.from('services').update({
+        await _supabase.from('services').update({
           'price': _parsePriceToInt(_bedCoverController.text, fallback: 20000),
-        }).eq('id', _bedCoverId!));
+        }).eq('id', _bedCoverId!);
       }
 
       if (_bonekaId != null) {
-        updates.add(_supabase.from('services').update({
+        await _supabase.from('services').update({
           'price': _parsePriceToInt(_bonekaController.text, fallback: 15000),
-        }).eq('id', _bonekaId!));
+        }).eq('id', _bonekaId!);
       }
 
-      if (updates.isNotEmpty) {
-        await Future.wait(updates);
-      }
+      await _supabase.from('service_settings').upsert({
+        'id': 1,
+        'min_weight_kiloan': minWeight,
+        'min_price_kiloan': minPrice,
+        'express_fee': expressFee,
+        'iron_fee': ironFee,
+        'updated_at': DateTime.now().toUtc().toIso8601String(),
+      });
 
       if (!mounted) return;
       setState(() => _isSaving = false);
-      _showSnackBar('Tarif layanan & stok varian berhasil disimpan');
+      _showSnackBar('Tarif layanan & pengaturan tambahan berhasil disimpan');
     } catch (e) {
       if (!mounted) return;
       setState(() => _isSaving = false);

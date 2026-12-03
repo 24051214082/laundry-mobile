@@ -17,8 +17,9 @@ class _RekapitulasiTransaksiPageState extends State<RekapitulasiTransaksiPage> {
   final TextEditingController _searchController = TextEditingController();
 
   bool _isLoading = true;
-  var _allPaidOrders = [];
+  List _allPaidOrders = [];
   String _searchQuery = '';
+  String _activePreset = '6 Bulan';
 
   DateTime? _startDate;
   DateTime? _endDate;
@@ -26,9 +27,7 @@ class _RekapitulasiTransaksiPageState extends State<RekapitulasiTransaksiPage> {
   @override
   void initState() {
     super.initState();
-    final now = DateTime.now();
-    _endDate = DateTime(now.year, now.month, now.day, 23, 59, 59);
-    _startDate = DateTime(now.year, now.month - 5, 1);
+    _applyPreset('6 Bulan', triggerSetState: false);
 
     _searchController.addListener(() {
       setState(() {
@@ -45,6 +44,67 @@ class _RekapitulasiTransaksiPageState extends State<RekapitulasiTransaksiPage> {
     super.dispose();
   }
 
+  DateTime? _parseSupabaseTimestamp(dynamic raw) {
+    if (raw == null) return null;
+    if (raw is DateTime) return raw.toLocal();
+
+    String str = raw.toString().trim();
+    if (str.isEmpty) return null;
+
+    // Normalisasi spasi menjadi 'T' agar DateTime.tryParse selalu sukses
+    if (str.contains(' ') && !str.contains('T')) {
+      str = str.replaceFirst(' ', 'T');
+    }
+
+    final parsed = DateTime.tryParse(str);
+    return parsed?.toLocal();
+  }
+
+  void _applyPreset(String preset, {bool triggerSetState = true}) {
+    final now = DateTime.now();
+    final todayStart = DateTime(now.year, now.month, now.day, 0, 0, 0);
+    final todayEnd = DateTime(now.year, now.month, now.day, 23, 59, 59, 999);
+
+    DateTime? nextStart;
+    DateTime? nextEnd;
+
+    switch (preset) {
+      case 'Hari Ini':
+        nextStart = todayStart;
+        nextEnd = todayEnd;
+        break;
+      case '7 Hari':
+        nextStart = todayStart.subtract(const Duration(days: 6));
+        nextEnd = todayEnd;
+        break;
+      case 'Bulan Ini':
+        nextStart = DateTime(now.year, now.month, 1, 0, 0, 0);
+        nextEnd = todayEnd;
+        break;
+      case '6 Bulan':
+        nextStart = DateTime(now.year, now.month - 5, 1, 0, 0, 0);
+        nextEnd = todayEnd;
+        break;
+      case 'Semua':
+      default:
+        nextStart = null;
+        nextEnd = null;
+        break;
+    }
+
+    if (triggerSetState) {
+      setState(() {
+        _activePreset = preset;
+        _startDate = nextStart;
+        _endDate = nextEnd;
+      });
+    } else {
+      _activePreset = preset;
+      _startDate = nextStart;
+      _endDate = nextEnd;
+    }
+  }
+
   Future<void> _fetchTransactions() async {
     setState(() => _isLoading = true);
     try {
@@ -53,19 +113,19 @@ class _RekapitulasiTransaksiPageState extends State<RekapitulasiTransaksiPage> {
           .select()
           .order('created_at', ascending: false);
 
-      final List rows = List.from(response);
+      final List<dynamic> rows = List<dynamic>.from(response as List);
 
       final validOrders = rows.where((raw) {
-        final row = Map.from(raw as Map);
+        final row = Map<String, dynamic>.from(raw as Map);
         final status = (row['status'] ?? '').toString().toLowerCase();
         final payStatus =
             (row['payment_status'] ?? '').toString().toLowerCase();
         if (status.contains('batal')) return false;
         return payStatus == 'lunas' || status == 'selesai';
       }).map((raw) {
-        final map = Map.from(raw as Map);
-        final dt = DateTime.tryParse((map['created_at'] ?? '').toString())
-            ?.toLocal();
+        final map = Map<String, dynamic>.from(raw as Map);
+        final dt = _parseSupabaseTimestamp(map['created_at']) ??
+            _parseSupabaseTimestamp(map['updated_at']);
         map['_parsedDate'] = dt;
         map['_numericTotal'] = (map['total_price'] is num)
             ? (map['total_price'] as num).toInt()
@@ -94,21 +154,26 @@ class _RekapitulasiTransaksiPageState extends State<RekapitulasiTransaksiPage> {
   }
 
   List get _filteredTransactions {
-    return _allPaidOrders.where((raw) {
-      final order = Map.from(raw as Map);
+    return _allPaidOrders.where((order) {
       final DateTime? dt = order['_parsedDate'] as DateTime?;
 
-      if (_startDate != null && dt != null && dt.isBefore(_startDate!)) {
-        return false;
-      }
-      if (_endDate != null && dt != null && dt.isAfter(_endDate!)) {
-        return false;
+      if (_startDate != null || _endDate != null) {
+        if (dt == null) return false;
+        if (_startDate != null && dt.isBefore(_startDate!)) {
+          return false;
+        }
+        if (_endDate != null && dt.isAfter(_endDate!)) {
+          return false;
+        }
       }
 
       if (_searchQuery.isNotEmpty) {
         final code = (order['order_code'] ?? '').toString().toLowerCase();
         final cust = (order['customer_name'] ?? '').toString().toLowerCase();
-        if (!code.contains(_searchQuery) && !cust.contains(_searchQuery)) {
+        final service = (order['service_name'] ?? '').toString().toLowerCase();
+        if (!code.contains(_searchQuery) &&
+            !cust.contains(_searchQuery) &&
+            !service.contains(_searchQuery)) {
           return false;
         }
       }
@@ -119,15 +184,60 @@ class _RekapitulasiTransaksiPageState extends State<RekapitulasiTransaksiPage> {
 
   int get _totalPendapatan {
     int sum = 0;
-    for (final raw in _filteredTransactions) {
-      final order = Map.from(raw as Map);
+    for (final order in _filteredTransactions) {
       sum += (order['_numericTotal'] as int? ?? 0);
     }
     return sum;
   }
 
-  List get _monthlyChartPoints {
-    final now = _endDate ?? DateTime.now();
+  bool get _isDailyChartMode {
+    if (_startDate == null || _endDate == null) return false;
+    final diffDays = _endDate!.difference(_startDate!).inDays;
+    return diffDays <= 31;
+  }
+
+  List get _chartPoints {
+    final filtered = _filteredTransactions;
+
+    // Jika rentang tanggal <= 31 hari, tampilkan grafik harian agar filter langsung terlihat
+    if (_isDailyChartMode && _startDate != null && _endDate != null) {
+      final startDay =
+          DateTime(_startDate!.year, _startDate!.month, _startDate!.day);
+      final endDay = DateTime(_endDate!.year, _endDate!.month, _endDate!.day);
+      final totalDays = endDay.difference(startDay).inDays + 1;
+
+      final List<DateTime> days = List.generate(
+        totalDays,
+        (i) => startDay.add(Duration(days: i)),
+      );
+
+      final Map<String, int> dailyTotals = {
+        for (final d in days) '${d.year}-${d.month}-${d.day}': 0,
+      };
+
+      for (final order in filtered) {
+        final DateTime? dt = order['_parsedDate'] as DateTime?;
+        if (dt == null) continue;
+        final key = '${dt.year}-${dt.month}-${dt.day}';
+        if (dailyTotals.containsKey(key)) {
+          dailyTotals[key] =
+              (dailyTotals[key] ?? 0) + (order['_numericTotal'] as int? ?? 0);
+        }
+      }
+
+      return days.map((d) {
+        final key = '${d.year}-${d.month}-${d.day}';
+        final label =
+            '${d.day.toString().padLeft(2, '0')}/${d.month.toString().padLeft(2, '0')}';
+        return {
+          'label': label,
+          'value': dailyTotals[key] ?? 0,
+        };
+      }).toList();
+    }
+
+    // Selain itu (6 Bulan / Semua / > 31 hari), kelompokkan per bulan (6 bulan terakhir dari _endDate)
+    final anchor = _endDate ?? DateTime.now();
     const shortMonths = [
       'Jan',
       'Feb',
@@ -144,15 +254,14 @@ class _RekapitulasiTransaksiPageState extends State<RekapitulasiTransaksiPage> {
     ];
 
     final List<DateTime> months = List.generate(6, (i) {
-      return DateTime(now.year, now.month - (5 - i), 1);
+      return DateTime(anchor.year, anchor.month - (5 - i), 1);
     });
 
     final Map<String, int> monthlyTotals = {
       for (final m in months) '${m.year}-${m.month}': 0,
     };
 
-    for (final raw in _filteredTransactions) {
-      final order = Map.from(raw as Map);
+    for (final order in filtered) {
       final DateTime? dt = order['_parsedDate'] as DateTime?;
       if (dt == null) continue;
       final key = '${dt.year}-${dt.month}';
@@ -181,10 +290,11 @@ class _RekapitulasiTransaksiPageState extends State<RekapitulasiTransaksiPage> {
     );
     if (picked != null) {
       setState(() {
+        _activePreset = 'Custom';
         _startDate = DateTime(picked.year, picked.month, picked.day, 0, 0, 0);
         if (_endDate != null && _endDate!.isBefore(_startDate!)) {
           _endDate =
-              DateTime(picked.year, picked.month, picked.day, 23, 59, 59);
+              DateTime(picked.year, picked.month, picked.day, 23, 59, 59, 999);
         }
       });
     }
@@ -200,7 +310,9 @@ class _RekapitulasiTransaksiPageState extends State<RekapitulasiTransaksiPage> {
     );
     if (picked != null) {
       setState(() {
-        _endDate = DateTime(picked.year, picked.month, picked.day, 23, 59, 59);
+        _activePreset = 'Custom';
+        _endDate =
+            DateTime(picked.year, picked.month, picked.day, 23, 59, 59, 999);
         if (_startDate != null && _startDate!.isAfter(_endDate!)) {
           _startDate = DateTime(picked.year, picked.month, picked.day, 0, 0, 0);
         }
@@ -239,7 +351,7 @@ class _RekapitulasiTransaksiPageState extends State<RekapitulasiTransaksiPage> {
     return 'Rp $amount';
   }
 
-  void _showTransactionDetail(Map order) {
+  void _showTransactionDetail(Map<String, dynamic> order) {
     final code = (order['order_code'] ?? '-').toString();
     final cust = (order['customer_name'] ?? 'Pelanggan').toString();
     final service = (order['service_name'] ?? '-').toString();
@@ -345,16 +457,46 @@ class _RekapitulasiTransaksiPageState extends State<RekapitulasiTransaksiPage> {
     );
   }
 
+  List<Widget> _buildXAxisLabels(List points) {
+    if (points.length <= 8) {
+      return points
+          .map((pt) => Text(
+                pt['label'].toString(),
+                style: GoogleFonts.poppins(
+                  fontSize: 9,
+                  color: const Color(0xFF64748B),
+                ),
+              ))
+          .toList();
+    }
+
+    // Jika titik harian banyak (misal 30 hari), tampilkan label secara berkala agar tidak bertumpuk
+    final step = (points.length / 6).ceil();
+    final selected = <Widget>[];
+    for (int i = 0; i < points.length; i += step) {
+      selected.add(Text(
+        points[i]['label'].toString(),
+        style: GoogleFonts.poppins(
+          fontSize: 9,
+          color: const Color(0xFF64748B),
+        ),
+      ));
+    }
+    return selected;
+  }
+
   @override
   Widget build(BuildContext context) {
     final transactions = _filteredTransactions;
-    final chartPoints = _monthlyChartPoints;
+    final chartPoints = _chartPoints;
     final maxChartVal = chartPoints.isEmpty
         ? 100000
         : chartPoints
             .map((e) => e['value'] as int)
             .reduce((a, b) => a > b ? a : b);
     final safeMax = maxChartVal <= 0 ? 100000 : maxChartVal;
+
+    const presets = ['Semua', 'Hari Ini', '7 Hari', 'Bulan Ini', '6 Bulan'];
 
     return Scaffold(
       backgroundColor: const Color(0xFFD8F1FD),
@@ -509,11 +651,20 @@ class _RekapitulasiTransaksiPageState extends State<RekapitulasiTransaksiPage> {
                           decoration: InputDecoration(
                             icon: const Icon(Icons.search,
                                 color: Color(0xFF94A3B8), size: 20),
-                            hintText: 'Cari ID Pesanan atau Nama Customer',
+                            hintText: 'Cari ID Pesanan, Nama, atau Layanan',
                             hintStyle: GoogleFonts.poppins(
                               fontSize: 12,
                               color: const Color(0xFF94A3B8),
                             ),
+                            suffixIcon: _searchQuery.isNotEmpty
+                                ? IconButton(
+                                    icon: const Icon(Icons.close_rounded,
+                                        size: 18, color: Color(0xFF64748B)),
+                                    onPressed: () {
+                                      _searchController.clear();
+                                    },
+                                  )
+                                : null,
                             border: InputBorder.none,
                           ),
                         ),
@@ -561,10 +712,7 @@ class _RekapitulasiTransaksiPageState extends State<RekapitulasiTransaksiPage> {
                             ),
                             if (_startDate != null || _endDate != null)
                               GestureDetector(
-                                onTap: () => setState(() {
-                                  _startDate = null;
-                                  _endDate = null;
-                                }),
+                                onTap: () => _applyPreset('Semua'),
                                 child: Text(
                                   'Reset',
                                   style: GoogleFonts.poppins(
@@ -576,12 +724,37 @@ class _RekapitulasiTransaksiPageState extends State<RekapitulasiTransaksiPage> {
                               ),
                           ],
                         ),
-                        const SizedBox(height: 6),
-                        Text(
-                          'Pilih rentang tanggal transaksi',
-                          style: GoogleFonts.poppins(
-                            fontSize: 11,
-                            color: const Color(0xFF64748B),
+                        const SizedBox(height: 10),
+                        SingleChildScrollView(
+                          scrollDirection: Axis.horizontal,
+                          child: Row(
+                            children: presets.map((preset) {
+                              final isSelected = _activePreset == preset;
+                              return Padding(
+                                padding: const EdgeInsets.only(right: 6),
+                                child: ChoiceChip(
+                                  label: Text(
+                                    preset,
+                                    style: GoogleFonts.poppins(
+                                      fontSize: 10.5,
+                                      fontWeight: FontWeight.w600,
+                                      color: isSelected
+                                          ? Colors.white
+                                          : const Color(0xFF1B4E6C),
+                                    ),
+                                  ),
+                                  selected: isSelected,
+                                  selectedColor: const Color(0xFF1B4E6C),
+                                  backgroundColor: const Color(0xFFF1F5F9),
+                                  visualDensity: VisualDensity.compact,
+                                  shape: RoundedRectangleBorder(
+                                    borderRadius: BorderRadius.circular(10),
+                                    side: BorderSide.none,
+                                  ),
+                                  onSelected: (_) => _applyPreset(preset),
+                                ),
+                              );
+                            }).toList(),
                           ),
                         ),
                         const SizedBox(height: 12),
@@ -805,10 +978,12 @@ class _RekapitulasiTransaksiPageState extends State<RekapitulasiTransaksiPage> {
                                     fontSize: 12,
                                     fontWeight: FontWeight.w700,
                                     color: const Color(0xFF1B4E6C))),
-                            Text('Bulanan',
-                                style: GoogleFonts.poppins(
-                                    fontSize: 10,
-                                    color: const Color(0xFF64748B))),
+                            Text(
+                              _isDailyChartMode ? 'Harian' : 'Bulanan',
+                              style: GoogleFonts.poppins(
+                                  fontSize: 10,
+                                  color: const Color(0xFF64748B)),
+                            ),
                           ],
                         ),
                         const SizedBox(height: 16),
@@ -868,14 +1043,7 @@ class _RekapitulasiTransaksiPageState extends State<RekapitulasiTransaksiPage> {
                           padding: const EdgeInsets.only(left: 48),
                           child: Row(
                             mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                            children: chartPoints
-                                .map((pt) => Text(
-                                      pt['label'].toString(),
-                                      style: GoogleFonts.poppins(
-                                          fontSize: 9,
-                                          color: const Color(0xFF64748B)),
-                                    ))
-                                .toList(),
+                            children: _buildXAxisLabels(chartPoints),
                           ),
                         ),
                       ],
@@ -940,8 +1108,7 @@ class _RekapitulasiTransaksiPageState extends State<RekapitulasiTransaksiPage> {
                           ),
                         )
                       else
-                        ...transactions.map((raw) {
-                          final order = Map.from(raw as Map);
+                        ...transactions.map((order) {
                           final dt = order['_parsedDate'] as DateTime?;
                           final total = _formatRupiah(
                               order['_numericTotal'] as int? ?? 0);

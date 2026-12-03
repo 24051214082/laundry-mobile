@@ -17,6 +17,9 @@ class _StatusPesananPageState extends State<StatusPesananPage> {
   Timer? _pollTimer;
 
   int _kiloanRatePerKg = 3000;
+  int _minWeightKiloan = 7;
+  int _expressFee = 5000;
+  int _ironFee = 5000;
   final Map<String, int> _addonPricesByName = {};
 
   String _formatRupiah(dynamic raw) {
@@ -58,14 +61,19 @@ class _StatusPesananPageState extends State<StatusPesananPage> {
 
   Future<void> _fetchPricingReferences() async {
     try {
-      final results = await Future.wait([
+      final results = await Future.wait<dynamic>([
         Supabase.instance.client.from('services').select('name, price'),
         Supabase.instance.client.from('addons').select('name, price'),
+        Supabase.instance.client
+            .from('service_settings')
+            .select()
+            .eq('id', 1)
+            .maybeSingle(),
       ]);
 
       if (!mounted) return;
 
-      for (final row in List.from(results[0])) {
+      for (final row in List.from(results[0] as List)) {
         final name = (row['name'] ?? '').toString().toLowerCase();
         if (name.contains('kiloan')) {
           final p = _toInt(row['price'], fallback: 3000);
@@ -74,7 +82,7 @@ class _StatusPesananPageState extends State<StatusPesananPage> {
       }
 
       final Map<String, int> addonMap = {};
-      for (final row in List.from(results[1])) {
+      for (final row in List.from(results[1] as List)) {
         final name = (row['name'] ?? '').toString().trim().toLowerCase();
         final price = _toInt(row['price']);
         if (name.isNotEmpty) {
@@ -82,7 +90,16 @@ class _StatusPesananPageState extends State<StatusPesananPage> {
         }
       }
 
+      final settingsRow = results[2] as Map<String, dynamic>?;
+
       setState(() {
+        if (settingsRow != null) {
+          final loadedMinW =
+              _toInt(settingsRow['min_weight_kiloan'], fallback: 7);
+          _minWeightKiloan = loadedMinW > 0 ? loadedMinW : 7;
+          _expressFee = _toInt(settingsRow['express_fee'], fallback: 5000);
+          _ironFee = _toInt(settingsRow['iron_fee'], fallback: 5000);
+        }
         _addonPricesByName
           ..clear()
           ..addAll(addonMap);
@@ -140,6 +157,16 @@ class _StatusPesananPageState extends State<StatusPesananPage> {
     }
   }
 
+  bool _skipsIroning(String serviceName, String treatment) {
+    final sLower = serviceName.toLowerCase();
+    final tLower = treatment.toLowerCase().trim();
+    return sLower.contains('boneka') ||
+        sLower.contains('bed cover') ||
+        sLower.contains('bedcover') ||
+        tLower == 'cuci saja' ||
+        tLower.contains('cuci saja');
+  }
+
   int _resolveAddonPrice(
     String rawLabel, {
     required int multiplier,
@@ -167,14 +194,14 @@ class _StatusPesananPageState extends State<StatusPesananPage> {
     int addonSum = 0;
 
     if (speed.toLowerCase() == 'express') {
-      addonRows.add({'label': 'Layanan Express', 'amount': 5000});
-      addonSum += 5000;
+      addonRows.add({'label': 'Layanan Express', 'amount': _expressFee});
+      addonSum += _expressFee;
     }
 
     if (serviceName.toLowerCase().contains('kiloan') &&
         treatment.toLowerCase().contains('setrika')) {
-      addonRows.add({'label': 'Layanan Cuci + Setrika', 'amount': 5000});
-      addonSum += 5000;
+      addonRows.add({'label': 'Layanan Cuci + Setrika', 'amount': _ironFee});
+      addonSum += _ironFee;
     }
 
     if (!detergent.toLowerCase().contains('standar') &&
@@ -202,12 +229,14 @@ class _StatusPesananPageState extends State<StatusPesananPage> {
     }
 
     final bool isKiloan = serviceName.toLowerCase().contains('kiloan');
+    final int billedKg =
+        rawWeight < _minWeightKiloan ? _minWeightKiloan : rawWeight;
     final int basePrice = isKiloan
-        ? ((rawWeight < 7 ? 7 : rawWeight) * _kiloanRatePerKg)
+        ? (billedKg * _kiloanRatePerKg)
         : ((totalPrice - addonSum) > 0 ? (totalPrice - addonSum) : totalPrice);
 
     final String baseLabel = isKiloan
-        ? 'Biaya Layanan ($serviceName - ${rawWeight < 7 ? 7 : rawWeight} kg × ${_formatRupiah(_kiloanRatePerKg)})'
+        ? 'Biaya Layanan ($serviceName - $billedKg kg × ${_formatRupiah(_kiloanRatePerKg)})'
         : 'Biaya Layanan ($serviceName - 1 pcs)';
 
     return [
@@ -324,6 +353,7 @@ class _StatusPesananPageState extends State<StatusPesananPage> {
         pickupMethod.toLowerCase().contains('antar sendiri');
     final bool isDiantarKurir =
         deliveryMethod.toLowerCase().contains('diantar kurir');
+    final bool withoutIroning = _skipsIroning(serviceName, treatment);
 
     final int currentStep = _getCurrentStepIndex(status);
     final bool isPriceConfirmed =
@@ -496,16 +526,17 @@ class _StatusPesananPageState extends State<StatusPesananPage> {
                     isCurrent: currentStep == 8,
                     showLine: true,
                   ),
+                  if (!withoutIroning)
+                    _buildTimelineItem(
+                      step: '9',
+                      title: 'Penyetrikaan',
+                      subtitle: 'Proses setrika & lipat rapi',
+                      isCompleted: currentStep > 9 || status == 'Selesai',
+                      isCurrent: currentStep == 9,
+                      showLine: true,
+                    ),
                   _buildTimelineItem(
-                    step: '9',
-                    title: 'Penyetrikaan',
-                    subtitle: 'Proses setrika & lipat rapi',
-                    isCompleted: currentStep > 9 || status == 'Selesai',
-                    isCurrent: currentStep == 9,
-                    showLine: true,
-                  ),
-                  _buildTimelineItem(
-                    step: '10',
+                    step: withoutIroning ? '9' : '10',
                     title: 'Siap Diambil / Dikirim',
                     subtitle: isDiantarKurir
                         ? 'Pesanan sedang diantar kurir ke alamatmu'
@@ -515,7 +546,7 @@ class _StatusPesananPageState extends State<StatusPesananPage> {
                     showLine: true,
                   ),
                   _buildTimelineItem(
-                    step: '11',
+                    step: withoutIroning ? '10' : '11',
                     title: 'Selesai',
                     subtitle: 'Pesanan telah diterima pelanggan',
                     isCompleted: status == 'Selesai',

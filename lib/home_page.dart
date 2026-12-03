@@ -23,6 +23,7 @@ class _HomePageState extends State<HomePage> {
 
   var _services = [];
   bool _isLoadingServices = true;
+  int _minWeightKiloan = 7;
 
   @override
   void initState() {
@@ -155,15 +156,35 @@ class _HomePageState extends State<HomePage> {
           .select('id, name, price, unit, subtitle')
           .order('name', ascending: true);
 
+      final settingsRow = await Supabase.instance.client
+          .from('service_settings')
+          .select('min_weight_kiloan')
+          .eq('id', 1)
+          .maybeSingle();
+
       if (!mounted) return;
+
+      final int loadedMinWeight = int.tryParse(
+            settingsRow?['min_weight_kiloan']?.toString() ?? '',
+          ) ??
+          7;
 
       final updatedList = [];
       for (final raw in (response as List)) {
         final item = Map<String, dynamic>.from(raw as Map);
+        final nameLower = (item['name'] ?? '').toString().toLowerCase();
+        if (nameLower.contains('kiloan')) {
+          final rawSub = (item['subtitle'] ?? '').toString();
+          item['subtitle'] = rawSub.replaceAllMapped(
+            RegExp(r'(min(?:imal|\.)?\s*)\d+(\s*kg)', caseSensitive: false),
+            (m) => '${m[1]}$loadedMinWeight${m[2]}',
+          );
+        }
         updatedList.add(item);
       }
 
       setState(() {
+        _minWeightKiloan = loadedMinWeight;
         _services = updatedList;
         _isLoadingServices = false;
       });

@@ -96,6 +96,8 @@ class _AdminHomePageState extends State<AdminHomePage> {
         } else if (statusLower.contains('proses') ||
             statusLower.contains('cuci') ||
             statusLower.contains('setrika') ||
+            statusLower.contains('penyetrikaan') ||
+            statusLower.contains('pengeringan') ||
             statusLower.contains('antar')) {
           process++;
         } else {

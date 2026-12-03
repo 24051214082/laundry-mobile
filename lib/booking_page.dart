@@ -17,8 +17,12 @@ class _BookingPageState extends State<BookingPage> {
   bool _isInit = true;
   bool _isLoadingOptions = true;
 
-  // Tarif dasar layanan dari tabel `services` (fallback default jika kosong)
+  // Tarif dasar layanan & pengaturan tambahan dari Supabase (fallback default)
+  int _minBeratKiloan = 7;
   int _tarifMinimumKiloan = 21000;
+  int _biayaExpress = 5000;
+  int _biayaSetrika = 5000;
+
   final Map<dynamic, int> _hargaLayanan = {
     'Laundry Kiloan': 21000,
     'Laundry Satuan': 15000,
@@ -86,7 +90,7 @@ class _BookingPageState extends State<BookingPage> {
   String _pengiriman = 'Diantar Kurir';
 
   // Alamat Tetap Laundry
-  static const String _alamatLaundryOutlet =
+  String _alamatLaundryOutlet =
       'Jl. Ketintang Baru No. 12, Wonokromo, Surabaya (Depan UNESA Ketintang)';
 
   // Controllers & pelacakan perubahan manual alamat
@@ -184,7 +188,7 @@ class _BookingPageState extends State<BookingPage> {
 
       // 3. Ambil add-on yang tersedia saja (is_available == true) dari tabel `addons`
       final addonsData =
-      await client.from('addons').select().eq('is_available', true);
+          await client.from('addons').select().eq('is_available', true);
       if (!mounted) return;
 
       // 4. Ambil daftar ukuran Bed Cover & Boneka dari `service_sizes`
@@ -194,7 +198,24 @@ class _BookingPageState extends State<BookingPage> {
           .order('sort_order', ascending: true);
       if (!mounted) return;
 
+      // 5. Ambil pengaturan tambahan (minimum berat, tarif minimum, express, setrika)
+      final settingsRow = await client
+          .from('service_settings')
+          .select()
+          .eq('id', 1)
+          .maybeSingle();
+      if (!mounted) return;
+      // 6. Ambil alamat outlet dari kolom `address` akun admin di tabel `users`
+            final adminRow = await client
+                .from('users')
+                .select('address')
+                .eq('role', 'admin')
+                .limit(1)
+                .maybeSingle();
+            if (!mounted) return;
+
       setState(() {
+        int kiloanRatePerKg = 3000;
         if (servicesData.isNotEmpty) {
           for (final row in servicesData) {
             final id = (row['id'] ?? '').toString().trim();
@@ -205,11 +226,30 @@ class _BookingPageState extends State<BookingPage> {
             }
             if (name.isNotEmpty && price > 0) {
               _hargaLayanan[name] = price;
-              if (name.toLowerCase().contains('kiloan') && price >= 10000) {
-                _tarifMinimumKiloan = price;
+              if (name.toLowerCase().contains('kiloan')) {
+                kiloanRatePerKg = price;
               }
             }
           }
+        }
+        if (adminRow != null) {
+                  final loadedAdminAddr = (adminRow['address'] ?? '').toString().trim();
+                  if (loadedAdminAddr.isNotEmpty) {
+                    _alamatLaundryOutlet = loadedAdminAddr;
+                    _alamatPengantaran.text = loadedAdminAddr;
+                  }
+                }
+        if (settingsRow != null) {
+          _minBeratKiloan =
+              _parseIntPrice(settingsRow['min_weight_kiloan'], 7);
+          _tarifMinimumKiloan = _parseIntPrice(
+            settingsRow['min_price_kiloan'],
+            kiloanRatePerKg * _minBeratKiloan,
+          );
+          _biayaExpress = _parseIntPrice(settingsRow['express_fee'], 5000);
+          _biayaSetrika = _parseIntPrice(settingsRow['iron_fee'], 5000);
+        } else {
+          _tarifMinimumKiloan = kiloanRatePerKg * _minBeratKiloan;
         }
 
         if (satuanData.isNotEmpty) {
@@ -229,34 +269,35 @@ class _BookingPageState extends State<BookingPage> {
           }
         }
 
-        if (addonsData.isNotEmpty) {
-          if (sizesData.isNotEmpty) {
-            final bedCoverList = [];
-            final bonekaList = [];
+        if (sizesData.isNotEmpty) {
+          final bedCoverList = [];
+          final bonekaList = [];
 
-            for (final row in sizesData) {
-              final cat =
-              (row['category'] ?? '').toString().trim().toLowerCase();
-              final sizeName = (row['size_name'] ?? '').toString().trim();
-              final price = _parseIntPrice(row['price'], 0);
-              if (sizeName.isEmpty) continue;
+          for (final row in sizesData) {
+            final cat =
+                (row['category'] ?? '').toString().trim().toLowerCase();
+            final sizeName = (row['size_name'] ?? '').toString().trim();
+            final price = _parseIntPrice(row['price'], 0);
+            if (sizeName.isEmpty) continue;
 
-              if (cat == 'bedcover') {
-                bedCoverList.add({'size': sizeName, 'price': price});
-              } else if (cat == 'boneka') {
-                bonekaList.add({'size': sizeName, 'price': price});
-              }
+            if (cat == 'bedcover') {
+              bedCoverList.add({'size': sizeName, 'price': price});
+            } else if (cat == 'boneka') {
+              bonekaList.add({'size': sizeName, 'price': price});
             }
-
-            if (bedCoverList.isNotEmpty) _bedCoverOptions = bedCoverList;
-            if (bonekaList.isNotEmpty) _bonekaOptions = bonekaList;
           }
+
+          if (bedCoverList.isNotEmpty) _bedCoverOptions = bedCoverList;
+          if (bonekaList.isNotEmpty) _bonekaOptions = bonekaList;
+        }
+
+        if (addonsData.isNotEmpty) {
           final deterjenList = [];
           final pewangiList = [];
 
           for (final row in addonsData) {
             final category =
-            (row['category'] ?? '').toString().trim().toLowerCase();
+                (row['category'] ?? '').toString().trim().toLowerCase();
             final name = (row['name'] ?? '').toString().trim();
             final unitPrice = _parseIntPrice(row['price'], -1);
 
@@ -264,7 +305,7 @@ class _BookingPageState extends State<BookingPage> {
 
             if (category == 'deterjen') {
               final paketPrice =
-              unitPrice >= 0 ? unitPrice * 2 : _hargaPaketDeterjen;
+                  unitPrice >= 0 ? unitPrice * 2 : _hargaPaketDeterjen;
               deterjenList.add({
                 'name': name,
                 'price': paketPrice,
@@ -272,7 +313,7 @@ class _BookingPageState extends State<BookingPage> {
             } else if (category == 'pewangi') {
               // Database menyimpan harga satuan 1 pcs, dikali 3 untuk takaran 1x cuci
               final paketPrice =
-              unitPrice >= 0 ? unitPrice * 3 : _hargaPaketPewangi;
+                  unitPrice >= 0 ? unitPrice * 3 : _hargaPaketPewangi;
               pewangiList.add({
                 'name': name,
                 'price': paketPrice,
@@ -440,10 +481,10 @@ class _BookingPageState extends State<BookingPage> {
                       _isBoneka
                           ? Icons.smart_toy_outlined
                           : _isSatuan
-                          ? Icons.checkroom_rounded
-                          : _isBedCover
-                          ? Icons.bed_rounded
-                          : Icons.scale_rounded,
+                              ? Icons.checkroom_rounded
+                              : _isBedCover
+                                  ? Icons.bed_rounded
+                                  : Icons.scale_rounded,
                       color: Colors.white,
                       size: 26,
                     ),
@@ -506,7 +547,7 @@ class _BookingPageState extends State<BookingPage> {
                             style: GoogleFonts.poppins(
                               fontSize: 11,
                               fontWeight:
-                              isPicked ? FontWeight.w600 : FontWeight.w400,
+                                  isPicked ? FontWeight.w600 : FontWeight.w400,
                               color: isPicked
                                   ? Colors.white
                                   : const Color(0xFF28546A),
@@ -567,8 +608,8 @@ class _BookingPageState extends State<BookingPage> {
                         final idx = entry.key;
                         final item = entry.value;
                         final listLength = (_isBedCover
-                            ? _bedCoverOptions
-                            : _bonekaOptions)
+                                ? _bedCoverOptions
+                                : _bonekaOptions)
                             .length;
                         return Expanded(
                           child: Padding(
@@ -639,7 +680,7 @@ class _BookingPageState extends State<BookingPage> {
                   child: _buildSelectCard(
                     title: 'Express',
                     tagText: 'Kilat (24 Jam)',
-                    desc: '+Rp5.000',
+                    desc: _biayaExpress > 0 ? '+${_rupiah(_biayaExpress)}' : 'Gratis',
                     isSelected: _kecepatan == 'Express',
                     onTap: () => setState(() => _kecepatan = 'Express'),
                   ),
@@ -655,10 +696,10 @@ class _BookingPageState extends State<BookingPage> {
               _isBoneka
                   ? 'Cuci Saja untuk Boneka'
                   : _isBedCover
-                  ? 'Cuci & Pengeringan Maksimal untuk Bed Cover'
-                  : _isSatuan
-                  ? 'Otomatis termasuk Setrika Uap & Packing Spesial'
-                  : 'Pilih perlakuan cucian',
+                      ? 'Cuci & Pengeringan Maksimal untuk Bed Cover'
+                      : _isSatuan
+                          ? 'Otomatis termasuk Setrika Uap & Packing Spesial'
+                          : 'Pilih perlakuan cucian',
             ),
             const SizedBox(height: 10),
 
@@ -778,7 +819,9 @@ class _BookingPageState extends State<BookingPage> {
                     child: _buildSelectCard(
                       title: 'Cuci + Setrika',
                       tagText: 'Rapi & Wangi',
-                      desc: '+Rp5.000',
+                      desc: _biayaSetrika > 0
+                          ? '+${_rupiah(_biayaSetrika)}'
+                          : 'Gratis',
                       isSelected: _pengerjaan == 'Cuci + Setrika',
                       onTap: () =>
                           setState(() => _pengerjaan = 'Cuci + Setrika'),
@@ -979,7 +1022,7 @@ class _BookingPageState extends State<BookingPage> {
                 if (_isAntarSendiri)
                   Container(
                     padding:
-                    const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                        const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
                     decoration: BoxDecoration(
                       color: Colors.grey.shade200,
                       borderRadius: BorderRadius.circular(4),
@@ -1002,20 +1045,20 @@ class _BookingPageState extends State<BookingPage> {
                       onTap: _isAntarSendiri
                           ? null
                           : () async {
-                        final initialPickerDate =
-                        _selectedDate.isBefore(today)
-                            ? today
-                            : _selectedDate;
-                        final picked = await showDatePicker(
-                          context: context,
-                          initialDate: initialPickerDate,
-                          firstDate: today,
-                          lastDate: today.add(const Duration(days: 365)),
-                        );
-                        if (picked != null) {
-                          setState(() => _selectedDate = picked);
-                        }
-                      },
+                              final initialPickerDate =
+                                  _selectedDate.isBefore(today)
+                                      ? today
+                                      : _selectedDate;
+                              final picked = await showDatePicker(
+                                context: context,
+                                initialDate: initialPickerDate,
+                                firstDate: today,
+                                lastDate: today.add(const Duration(days: 365)),
+                              );
+                              if (picked != null) {
+                                setState(() => _selectedDate = picked);
+                              }
+                            },
                       child: _buildPickerBox(
                         icon: Icons.calendar_today_rounded,
                         label: 'Tanggal Jemput',
@@ -1030,14 +1073,14 @@ class _BookingPageState extends State<BookingPage> {
                       onTap: _isAntarSendiri
                           ? null
                           : () async {
-                        final picked = await showTimePicker(
-                          context: context,
-                          initialTime: _selectedTime,
-                        );
-                        if (picked != null) {
-                          setState(() => _selectedTime = picked);
-                        }
-                      },
+                              final picked = await showTimePicker(
+                                context: context,
+                                initialTime: _selectedTime,
+                              );
+                              if (picked != null) {
+                                setState(() => _selectedTime = picked);
+                              }
+                            },
                       child: _buildPickerBox(
                         icon: Icons.access_time_rounded,
                         label: 'Jam Jemput',
@@ -1103,7 +1146,7 @@ class _BookingPageState extends State<BookingPage> {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          'Outlet Utama Mobile Laundry',
+                          'Outlet Utama Laundry Wish You Wash Here',
                           style: GoogleFonts.poppins(
                             fontSize: 12,
                             fontWeight: FontWeight.w600,
@@ -1180,7 +1223,7 @@ class _BookingPageState extends State<BookingPage> {
                 style: GoogleFonts.poppins(fontSize: 12),
                 decoration: const InputDecoration(
                   hintText:
-                  'Contoh: Pakaian putih dipisah / jahitan boneka rapuh.',
+                      'Contoh: Pakaian putih dipisah / jahitan boneka rapuh.',
                   border: InputBorder.none,
                   contentPadding: EdgeInsets.all(12),
                 ),
@@ -1220,9 +1263,6 @@ class _BookingPageState extends State<BookingPage> {
   }
 
   // --- Perhitungan & Konfirmasi ---
-
-  static const int _biayaExpress = 5000;
-  static const int _biayaSetrika = 5000;
 
   static const List<String> _namaBulan = [
     'Januari',
@@ -1294,7 +1334,10 @@ class _BookingPageState extends State<BookingPage> {
 
     String labelLayanan = _selectedService;
     if (_selectedService == 'Laundry Kiloan') {
-      tambah('Tarif minimum kiloan (7kg)', _tarifMinimumKiloan);
+      tambah(
+        'Tarif minimum kiloan (${_minBeratKiloan}kg)',
+        _tarifMinimumKiloan,
+      );
     } else if (_isSatuan) {
       labelLayanan = 'Satuan: $_barangSatuan';
       final hargaItem = _hargaSatuan[_barangSatuan] ?? 15000;
@@ -1305,7 +1348,7 @@ class _BookingPageState extends State<BookingPage> {
 
     if (_kecepatan == 'Express') tambah('Layanan Express', _biayaExpress);
 
-    // Biaya tambahan setrika Rp5.000 hanya berlaku untuk Laundry Kiloan
+    // Biaya tambahan setrika hanya berlaku untuk Laundry Kiloan
     // (Satuan sudah include setrika + packing spesial; Boneka & Bed Cover Cuci Saja)
     if (_selectedService == 'Laundry Kiloan' && _pengerjaan == 'Cuci + Setrika') {
       tambah('Layanan Cuci + Setrika', _biayaSetrika);
@@ -1358,11 +1401,11 @@ class _BookingPageState extends State<BookingPage> {
         jadwal: finalJadwal,
         alamat: finalAlamat,
         catatan: _catatan.text.trim(),
-        weightOrQty: _selectedService == 'Laundry Kiloan' ? 7 : 1,
+        weightOrQty: _selectedService == 'Laundry Kiloan' ? _minBeratKiloan : 1,
         estimatedTotal: hasFixedEstimate ? subtotal : 0,
         biaya: List.castFrom(biaya),
         subtotal:
-        hasFixedEstimate ? _rupiah(subtotal) : 'Menunggu Review Admin',
+            hasFixedEstimate ? _rupiah(subtotal) : 'Menunggu Review Admin',
       ),
     );
   }
@@ -1402,10 +1445,10 @@ class _BookingPageState extends State<BookingPage> {
   }
 
   Widget _buildAddressInput(
-      TextEditingController controller, {
-        required ValueChanged<String> onEdited,
-        required VoidCallback onResetToDefault,
-      }) {
+    TextEditingController controller, {
+    required ValueChanged<String> onEdited,
+    required VoidCallback onResetToDefault,
+  }) {
     final alamatUtama = UserProfileStore.instance.address.trim();
     final isChanged =
         alamatUtama.isNotEmpty && controller.text.trim() != alamatUtama;
@@ -1437,7 +1480,7 @@ class _BookingPageState extends State<BookingPage> {
               ),
               border: InputBorder.none,
               contentPadding:
-              EdgeInsets.symmetric(vertical: 12, horizontal: 10),
+                  EdgeInsets.symmetric(vertical: 12, horizontal: 10),
             ),
           ),
         ),
@@ -1511,7 +1554,7 @@ class _BookingPageState extends State<BookingPage> {
           borderRadius: BorderRadius.circular(10),
           border: Border.all(
             color:
-            isSelected ? const Color(0xFF338CA8) : const Color(0xFFCBD5E1),
+                isSelected ? const Color(0xFF338CA8) : const Color(0xFFCBD5E1),
             width: isSelected ? 1.8 : 1,
           ),
         ),
@@ -1603,7 +1646,7 @@ class _BookingPageState extends State<BookingPage> {
                             ? const Color(0xFF1B4E6C)
                             : const Color(0xFF475569),
                         fontWeight:
-                        isSelected ? FontWeight.w600 : FontWeight.w400,
+                            isSelected ? FontWeight.w600 : FontWeight.w400,
                       ),
                     ),
                   ),
@@ -1651,7 +1694,7 @@ class _BookingPageState extends State<BookingPage> {
           borderRadius: BorderRadius.circular(10),
           border: Border.all(
             color:
-            isSelected ? const Color(0xFF338CA8) : const Color(0xFFCBD5E1),
+                isSelected ? const Color(0xFF338CA8) : const Color(0xFFCBD5E1),
             width: isSelected ? 1.8 : 1,
           ),
         ),
