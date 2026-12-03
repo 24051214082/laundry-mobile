@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import 'user_profile_store.dart';
+
 class CustomerDataPage extends StatefulWidget {
   const CustomerDataPage({super.key});
 
@@ -28,7 +30,7 @@ class _CustomerDataPageState extends State<CustomerDataPage> {
     try {
       final response = await Supabase.instance.client
           .from('users')
-          .select('id, name, phone, email, address, created_at')
+          .select('id, name, phone, email, address, avatar_url, created_at')
           .eq('role', 'customer')
           .order('created_at', ascending: false);
 
@@ -37,6 +39,7 @@ class _CustomerDataPageState extends State<CustomerDataPage> {
       final List mapped = List.from(response).map((row) {
         final rawPhone = (row['phone'] ?? '').toString().trim();
         final rawAddress = (row['address'] ?? '').toString().trim();
+        final rawAvatar = (row['avatar_url'] ?? '').toString().trim();
 
         return {
           'id': (row['id'] ?? '').toString(),
@@ -45,7 +48,7 @@ class _CustomerDataPageState extends State<CustomerDataPage> {
           'email': (row['email'] ?? '-').toString(),
           'address': rawAddress.isEmpty ? 'Alamat belum diisi' : rawAddress,
           'created_at': (row['created_at'] ?? '').toString(),
-          'avatarUrl': null,
+          'avatarUrl': rawAvatar,
         };
       }).toList();
 
@@ -65,7 +68,6 @@ class _CustomerDataPageState extends State<CustomerDataPage> {
     }
   }
 
-  // Filter pencarian & pengurutan otomatis
   List get _filteredAndSortedCustomers {
     final query = _searchQuery.toLowerCase().trim();
     final filtered = _allCustomers.where((customer) {
@@ -146,8 +148,8 @@ class _CustomerDataPageState extends State<CustomerDataPage> {
     final String labelText = option == 'Terbaru'
         ? 'Terbaru (Pendaftar Terakhir)'
         : option == 'A-Z'
-        ? 'Nama (A - Z)'
-        : 'Nama (Z - A)';
+            ? 'Nama (A - Z)'
+            : 'Nama (Z - A)';
 
     return ListTile(
       contentPadding: EdgeInsets.zero,
@@ -175,9 +177,9 @@ class _CustomerDataPageState extends State<CustomerDataPage> {
     );
   }
 
-  // Pop-up Detail Customer yang strukturnya disamakan persis dengan ProfilePage
   void _showCustomerDetail(Map customer) {
-    final String? avatarUrl = customer['avatarUrl'];
+    final String avatarUrl = (customer['avatarUrl'] ?? '').toString();
+    final String customerName = (customer['name'] ?? 'Pelanggan').toString();
 
     showDialog(
       context: context,
@@ -191,29 +193,22 @@ class _CustomerDataPageState extends State<CustomerDataPage> {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              // Header Pop-up + Avatar
               Row(
                 children: [
                   Container(
-                    width: 54,
-                    height: 54,
+                    padding: const EdgeInsets.all(2),
                     decoration: BoxDecoration(
                       shape: BoxShape.circle,
-                      color: const Color(0xFF4285F4),
                       border: Border.all(
                         color: const Color(0xFFD6EFFB),
                         width: 2.5,
                       ),
-                      image: avatarUrl != null && avatarUrl.isNotEmpty
-                          ? DecorationImage(
-                        image: NetworkImage(avatarUrl),
-                        fit: BoxFit.cover,
-                      )
-                          : null,
                     ),
-                    child: avatarUrl == null || avatarUrl.isEmpty
-                        ? const Icon(Icons.person, color: Colors.white, size: 30)
-                        : null,
+                    child: UserAvatarWidget(
+                      avatarUrl: avatarUrl,
+                      fallbackName: customerName,
+                      size: 52,
+                    ),
                   ),
                   const SizedBox(width: 12),
                   Expanded(
@@ -224,7 +219,7 @@ class _CustomerDataPageState extends State<CustomerDataPage> {
                           children: [
                             Flexible(
                               child: Text(
-                                customer['name'],
+                                customerName,
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
                                 style: GoogleFonts.poppins(
@@ -262,8 +257,6 @@ class _CustomerDataPageState extends State<CustomerDataPage> {
                 ],
               ),
               const SizedBox(height: 18),
-
-              // Seksi 1: Informasi Pribadi
               Text(
                 'Informasi Pribadi',
                 style: GoogleFonts.poppins(
@@ -275,7 +268,7 @@ class _CustomerDataPageState extends State<CustomerDataPage> {
               const SizedBox(height: 10),
               _buildProfileFieldCard(
                 label: 'Nama Lengkap',
-                value: customer['name'],
+                value: customerName,
                 icon: Icons.person_outline_rounded,
               ),
               const SizedBox(height: 10),
@@ -291,8 +284,6 @@ class _CustomerDataPageState extends State<CustomerDataPage> {
                 icon: Icons.mail_outline_rounded,
               ),
               const SizedBox(height: 16),
-
-              // Seksi 2: Alamat Utama
               Text(
                 'Alamat Utama',
                 style: GoogleFonts.poppins(
@@ -308,8 +299,6 @@ class _CustomerDataPageState extends State<CustomerDataPage> {
                 icon: Icons.location_on_outlined,
               ),
               const SizedBox(height: 20),
-
-              // Tombol Tutup & Chat Pelanggan
               Row(
                 children: [
                   Expanded(
@@ -342,7 +331,8 @@ class _CustomerDataPageState extends State<CustomerDataPage> {
                           '/admin-chat-room',
                           arguments: {
                             'customerId': customer['id'],
-                            'customerName': customer['name'],
+                            'customerName': customerName,
+                            'avatarUrl': avatarUrl,
                             'orderId': '-',
                             'serviceName': 'Layanan Laundry',
                             'status': 'Aktif',
@@ -445,7 +435,6 @@ class _CustomerDataPageState extends State<CustomerDataPage> {
       body: SafeArea(
         child: Column(
           children: [
-            // Header Section
             Container(
               padding: const EdgeInsets.fromLTRB(20, 16, 20, 24),
               decoration: const BoxDecoration(
@@ -506,10 +495,44 @@ class _CustomerDataPageState extends State<CustomerDataPage> {
                             ),
                           ),
                           const SizedBox(width: 10),
-                          const CircleAvatar(
-                            radius: 20,
-                            backgroundColor: Color(0xFF4285F4),
-                            child: Icon(Icons.person, color: Colors.white),
+                          Tooltip(
+                            message: 'Profil Admin',
+                            child: GestureDetector(
+                              onTap: () => Navigator.pushReplacementNamed(
+                                  context, '/admin-profile'),
+                              child: Container(
+                                width: 40,
+                                height: 40,
+                                decoration: BoxDecoration(
+                                  shape: BoxShape.circle,
+                                  gradient: const LinearGradient(
+                                    begin: Alignment.topLeft,
+                                    end: Alignment.bottomRight,
+                                    colors: [
+                                      Color(0xFF1F3A6E),
+                                      Color(0xFF338CA8),
+                                    ],
+                                  ),
+                                  border: Border.all(
+                                    color: Colors.white,
+                                    width: 2,
+                                  ),
+                                  boxShadow: [
+                                    BoxShadow(
+                                      color: const Color(0xFF1B4E6C)
+                                          .withValues(alpha: 0.16),
+                                      blurRadius: 8,
+                                      offset: const Offset(0, 3),
+                                    ),
+                                  ],
+                                ),
+                                child: const Icon(
+                                  Icons.support_agent_rounded,
+                                  color: Colors.white,
+                                  size: 21,
+                                ),
+                              ),
+                            ),
                           ),
                         ],
                       ),
@@ -539,8 +562,6 @@ class _CustomerDataPageState extends State<CustomerDataPage> {
                     ),
                   ),
                   const SizedBox(height: 16),
-
-                  // Search Input Box
                   Container(
                     decoration: BoxDecoration(
                       color: Colors.white,
@@ -577,30 +598,28 @@ class _CustomerDataPageState extends State<CustomerDataPage> {
                         ),
                         suffixIcon: _searchQuery.isNotEmpty
                             ? IconButton(
-                          icon: const Icon(
-                            Icons.close_rounded,
-                            color: Color(0xFF94A3B8),
-                            size: 20,
-                          ),
-                          onPressed: () {
-                            _searchController.clear();
-                            setState(() {
-                              _searchQuery = '';
-                            });
-                          },
-                        )
+                                icon: const Icon(
+                                  Icons.close_rounded,
+                                  color: Color(0xFF94A3B8),
+                                  size: 20,
+                                ),
+                                onPressed: () {
+                                  _searchController.clear();
+                                  setState(() {
+                                    _searchQuery = '';
+                                  });
+                                },
+                              )
                             : null,
                         border: InputBorder.none,
                         contentPadding:
-                        const EdgeInsets.symmetric(vertical: 14),
+                            const EdgeInsets.symmetric(vertical: 14),
                       ),
                     ),
                   ),
                 ],
               ),
             ),
-
-            // Content List Section
             Expanded(
               child: RefreshIndicator(
                 onRefresh: _fetchCustomers,
@@ -608,7 +627,7 @@ class _CustomerDataPageState extends State<CustomerDataPage> {
                 child: SingleChildScrollView(
                   physics: const AlwaysScrollableScrollPhysics(),
                   padding:
-                  const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
+                      const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
                   child: Column(
                     children: [
                       Row(
@@ -695,7 +714,6 @@ class _CustomerDataPageState extends State<CustomerDataPage> {
                         ],
                       ),
                       const SizedBox(height: 16),
-
                       if (_isLoading)
                         const Padding(
                           padding: EdgeInsets.symmetric(vertical: 48),
@@ -731,16 +749,21 @@ class _CustomerDataPageState extends State<CustomerDataPage> {
                           physics: const NeverScrollableScrollPhysics(),
                           itemCount: displayedCustomers.length,
                           separatorBuilder: (context, index) =>
-                          const SizedBox(height: 12),
+                              const SizedBox(height: 12),
                           itemBuilder: (context, index) {
                             final item = displayedCustomers[index];
+                            final name =
+                                (item['name'] ?? 'Tanpa Nama').toString();
+                            final avatarUrl =
+                                (item['avatarUrl'] ?? '').toString();
+
                             return Container(
                               padding: const EdgeInsets.all(12),
                               decoration: BoxDecoration(
                                 color: Colors.white,
                                 borderRadius: BorderRadius.circular(16),
                                 border:
-                                Border.all(color: const Color(0xFFF1F5F9)),
+                                    Border.all(color: const Color(0xFFF1F5F9)),
                                 boxShadow: [
                                   BoxShadow(
                                     color: Colors.black.withValues(alpha: 0.04),
@@ -751,23 +774,19 @@ class _CustomerDataPageState extends State<CustomerDataPage> {
                               ),
                               child: Row(
                                 children: [
-                                  const CircleAvatar(
-                                    radius: 26,
-                                    backgroundColor: Color(0xFF4285F4),
-                                    child: Icon(
-                                      Icons.person,
-                                      color: Colors.white,
-                                      size: 32,
-                                    ),
+                                  UserAvatarWidget(
+                                    avatarUrl: avatarUrl,
+                                    fallbackName: name,
+                                    size: 52,
                                   ),
                                   const SizedBox(width: 12),
                                   Expanded(
                                     child: Column(
                                       crossAxisAlignment:
-                                      CrossAxisAlignment.start,
+                                          CrossAxisAlignment.start,
                                       children: [
                                         Text(
-                                          item['name'],
+                                          name,
                                           style: GoogleFonts.poppins(
                                             fontSize: 16,
                                             fontWeight: FontWeight.w700,

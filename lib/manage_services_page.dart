@@ -15,13 +15,11 @@ class _ManageServicesPageState extends State<ManageServicesPage> {
   bool _isLoading = true;
   bool _isSaving = false;
 
-  // ID baris dari tabel 'services' untuk keperluan UPDATE
   String? _kiloanId;
   String? _satuanId;
   String? _bedCoverId;
   String? _bonekaId;
 
-  // 1. Controller Tarif Utama
   final TextEditingController _kiloanController =
       TextEditingController(text: '3.000');
   final TextEditingController _satuanStartController =
@@ -31,12 +29,10 @@ class _ManageServicesPageState extends State<ManageServicesPage> {
   final TextEditingController _bonekaController =
       TextEditingController(text: '15.000');
 
-  // 2. Sub-item Tarif (Satuan, Bed Cover Ukuran, Boneka Ukuran)
   List _satuanItems = [];
   List _bedCoverSizes = [];
   List _bonekaSizes = [];
 
-  // 3. Pengaturan Tambahan Umum
   final TextEditingController _tarifMinKiloanController =
       TextEditingController(text: '21.000');
   final TextEditingController _minBeratKiloanController =
@@ -46,8 +42,7 @@ class _ManageServicesPageState extends State<ManageServicesPage> {
   final TextEditingController _setrikaController =
       TextEditingController(text: '5.000');
 
-  // 4. Daftar Varian Deterjen & Pewangi (dari tabel 'addons')
-   List _deterjenList = [];
+  List _deterjenList = [];
   List _pewangiList = [];
 
   bool _isSatuanExpanded = false;
@@ -94,7 +89,6 @@ class _ManageServicesPageState extends State<ManageServicesPage> {
 
       if (!mounted) return;
 
-      // 1. Mapping Services
       final servicesData = List.from(results[0]);
       for (final row in servicesData) {
         final name = (row['name'] ?? '').toString().toLowerCase();
@@ -116,7 +110,6 @@ class _ManageServicesPageState extends State<ManageServicesPage> {
         }
       }
 
-      // 2. Mapping Satuan Items
       final satuanData = List.from(results[1]).map((row) {
         return {
           'id': row['id'].toString(),
@@ -125,7 +118,6 @@ class _ManageServicesPageState extends State<ManageServicesPage> {
         };
       }).toList();
 
-      // 3. Mapping Addons (Deterjen & Pewangi)
       final addonsData = List.from(results[2]);
       final List deterjen = [];
       final List pewangi = [];
@@ -145,7 +137,6 @@ class _ManageServicesPageState extends State<ManageServicesPage> {
         }
       }
 
-      // 4. Mapping Ukuran Bed Cover & Boneka
       final sizesData = List.from(results[3]);
       final List bedCoverSizes = [];
       final List bonekaSizes = [];
@@ -278,9 +269,8 @@ class _ManageServicesPageState extends State<ManageServicesPage> {
     );
   }
 
-  // ==================== DIALOG TAMBAH & EDIT UKURAN (BED COVER / BONEKA) ====================
   void _showSizeItemDialog({
-    required String category, // 'bedcover' atau 'boneka'
+    required String category,
     int? editIndex,
   }) {
     final bool isBedCover = category == 'bedcover';
@@ -449,7 +439,6 @@ class _ManageServicesPageState extends State<ManageServicesPage> {
     );
   }
 
-  // ==================== DIALOG TAMBAH & EDIT ITEM SATUAN ====================
   void _showSatuanItemDialog({int? editIndex}) {
     final bool isEdit = editIndex != null;
     final nameController = TextEditingController(
@@ -608,7 +597,6 @@ class _ManageServicesPageState extends State<ManageServicesPage> {
     );
   }
 
-  // ==================== DIALOG TAMBAH & EDIT DETERJEN / PEWANGI ====================
   void _showVariantDialog({
     required bool isDeterjen,
     int? editIndex,
@@ -851,7 +839,6 @@ class _ManageServicesPageState extends State<ManageServicesPage> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  // ================= Top Header =================
                   Container(
                     padding: const EdgeInsets.fromLTRB(20, 16, 20, 20),
                     color: const Color(0xFFD6EFFB),
@@ -945,14 +932,44 @@ class _ManageServicesPageState extends State<ManageServicesPage> {
                                 ],
                               ),
                             ),
-                            const SizedBox(width: 8),
-                            const CircleAvatar(
-                              radius: 18,
-                              backgroundColor: Color(0xFF4285F4),
-                              child: Icon(
-                                Icons.person,
-                                color: Colors.white,
-                                size: 22,
+                            const SizedBox(width: 10),
+                            Tooltip(
+                              message: 'Profil Admin',
+                              child: GestureDetector(
+                                onTap: () => Navigator.pushReplacementNamed(
+                                    context, '/admin-profile'),
+                                child: Container(
+                                  width: 40,
+                                  height: 40,
+                                  decoration: BoxDecoration(
+                                    shape: BoxShape.circle,
+                                    gradient: const LinearGradient(
+                                      begin: Alignment.topLeft,
+                                      end: Alignment.bottomRight,
+                                      colors: [
+                                        Color(0xFF1F3A6E),
+                                        Color(0xFF338CA8),
+                                      ],
+                                    ),
+                                    border: Border.all(
+                                      color: Colors.white,
+                                      width: 2,
+                                    ),
+                                    boxShadow: [
+                                      BoxShadow(
+                                        color: const Color(0xFF1B4E6C)
+                                            .withValues(alpha: 0.16),
+                                        blurRadius: 8,
+                                        offset: const Offset(0, 3),
+                                      ),
+                                    ],
+                                  ),
+                                  child: const Icon(
+                                    Icons.support_agent_rounded,
+                                    color: Colors.white,
+                                    size: 21,
+                                  ),
+                                ),
                               ),
                             ),
                           ],
@@ -976,7 +993,6 @@ class _ManageServicesPageState extends State<ManageServicesPage> {
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          // ================= 2. Atur Tarif Layanan =================
                           Text(
                             'Atur Tarif Layanan',
                             style: GoogleFonts.poppins(
@@ -1010,8 +1026,6 @@ class _ManageServicesPageState extends State<ManageServicesPage> {
                                 ),
                                 const Divider(
                                     height: 22, color: Color(0xFFF1F5F9)),
-
-                                // --- LAUNDRY SATUAN ---
                                 _buildServiceRateRow(
                                   icon: Icons.checkroom_rounded,
                                   title: 'Laundry Satuan',
@@ -1045,11 +1059,8 @@ class _ManageServicesPageState extends State<ManageServicesPage> {
                                     onEdit: (idx) =>
                                         _showSatuanItemDialog(editIndex: idx),
                                   ),
-
                                 const Divider(
                                     height: 22, color: Color(0xFFF1F5F9)),
-
-                                // --- BED COVER ---
                                 _buildServiceRateRow(
                                   icon: Icons.bed_rounded,
                                   title: 'Bed Cover',
@@ -1087,11 +1098,8 @@ class _ManageServicesPageState extends State<ManageServicesPage> {
                                       editIndex: idx,
                                     ),
                                   ),
-
                                 const Divider(
                                     height: 22, color: Color(0xFFF1F5F9)),
-
-                                // --- BONEKA ---
                                 _buildServiceRateRow(
                                   icon: Icons.pets_rounded,
                                   title: 'Boneka',
@@ -1130,10 +1138,7 @@ class _ManageServicesPageState extends State<ManageServicesPage> {
                               ],
                             ),
                           ),
-
                           const SizedBox(height: 24),
-
-                          // ================= 3. Varian Deterjen & Pewangi =================
                           Row(
                             mainAxisAlignment: MainAxisAlignment.spaceBetween,
                             children: [
@@ -1180,10 +1185,7 @@ class _ManageServicesPageState extends State<ManageServicesPage> {
                               editIndex: index,
                             ),
                           ),
-
                           const SizedBox(height: 24),
-
-                          // ================= 4. Pengaturan Tambahan =================
                           Row(
                             mainAxisAlignment: MainAxisAlignment.spaceBetween,
                             children: [
@@ -1252,10 +1254,7 @@ class _ManageServicesPageState extends State<ManageServicesPage> {
                               ],
                             ),
                           ),
-
                           const SizedBox(height: 28),
-
-                          // ================= Tombol Simpan Perubahan =================
                           SizedBox(
                             width: double.infinity,
                             height: 50,

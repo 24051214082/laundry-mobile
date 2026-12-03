@@ -17,7 +17,7 @@ class _RekapitulasiTransaksiPageState extends State<RekapitulasiTransaksiPage> {
   final TextEditingController _searchController = TextEditingController();
 
   bool _isLoading = true;
-  List _allPaidOrders = [];
+  var _allPaidOrders = [];
   String _searchQuery = '';
 
   DateTime? _startDate;
@@ -53,17 +53,17 @@ class _RekapitulasiTransaksiPageState extends State<RekapitulasiTransaksiPage> {
           .select()
           .order('created_at', ascending: false);
 
-      final List<dynamic> rows = response as List<dynamic>;
+      final List rows = List.from(response);
 
       final validOrders = rows.where((raw) {
-        final row = raw as Map<String, dynamic>;
+        final row = Map.from(raw as Map);
         final status = (row['status'] ?? '').toString().toLowerCase();
         final payStatus =
             (row['payment_status'] ?? '').toString().toLowerCase();
         if (status.contains('batal')) return false;
         return payStatus == 'lunas' || status == 'selesai';
       }).map((raw) {
-        final map = Map<String, dynamic>.from(raw as Map);
+        final map = Map.from(raw as Map);
         final dt = DateTime.tryParse((map['created_at'] ?? '').toString())
             ?.toLocal();
         map['_parsedDate'] = dt;
@@ -94,7 +94,8 @@ class _RekapitulasiTransaksiPageState extends State<RekapitulasiTransaksiPage> {
   }
 
   List get _filteredTransactions {
-    return _allPaidOrders.where((order) {
+    return _allPaidOrders.where((raw) {
+      final order = Map.from(raw as Map);
       final DateTime? dt = order['_parsedDate'] as DateTime?;
 
       if (_startDate != null && dt != null && dt.isBefore(_startDate!)) {
@@ -118,7 +119,8 @@ class _RekapitulasiTransaksiPageState extends State<RekapitulasiTransaksiPage> {
 
   int get _totalPendapatan {
     int sum = 0;
-    for (final order in _filteredTransactions) {
+    for (final raw in _filteredTransactions) {
+      final order = Map.from(raw as Map);
       sum += (order['_numericTotal'] as int? ?? 0);
     }
     return sum;
@@ -127,8 +129,18 @@ class _RekapitulasiTransaksiPageState extends State<RekapitulasiTransaksiPage> {
   List get _monthlyChartPoints {
     final now = _endDate ?? DateTime.now();
     const shortMonths = [
-      'Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun',
-      'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'
+      'Jan',
+      'Feb',
+      'Mar',
+      'Apr',
+      'Mei',
+      'Jun',
+      'Jul',
+      'Agu',
+      'Sep',
+      'Okt',
+      'Nov',
+      'Des'
     ];
 
     final List<DateTime> months = List.generate(6, (i) {
@@ -139,7 +151,8 @@ class _RekapitulasiTransaksiPageState extends State<RekapitulasiTransaksiPage> {
       for (final m in months) '${m.year}-${m.month}': 0,
     };
 
-    for (final order in _filteredTransactions) {
+    for (final raw in _filteredTransactions) {
+      final order = Map.from(raw as Map);
       final DateTime? dt = order['_parsedDate'] as DateTime?;
       if (dt == null) continue;
       final key = '${dt.year}-${dt.month}';
@@ -226,7 +239,7 @@ class _RekapitulasiTransaksiPageState extends State<RekapitulasiTransaksiPage> {
     return 'Rp $amount';
   }
 
-  void _showTransactionDetail(Map<String, dynamic> order) {
+  void _showTransactionDetail(Map order) {
     final code = (order['order_code'] ?? '-').toString();
     final cust = (order['customer_name'] ?? 'Pelanggan').toString();
     final service = (order['service_name'] ?? '-').toString();
@@ -354,7 +367,6 @@ class _RekapitulasiTransaksiPageState extends State<RekapitulasiTransaksiPage> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                // Header & Pencarian dengan Tombol Kembali
                 Container(
                   padding: const EdgeInsets.fromLTRB(20, 16, 20, 20),
                   decoration: const BoxDecoration(
@@ -410,9 +422,17 @@ class _RekapitulasiTransaksiPageState extends State<RekapitulasiTransaksiPage> {
                                 onTap: _fetchTransactions,
                                 child: Container(
                                   padding: const EdgeInsets.all(10),
-                                  decoration: const BoxDecoration(
+                                  decoration: BoxDecoration(
                                     color: Colors.white,
                                     shape: BoxShape.circle,
+                                    boxShadow: [
+                                      BoxShadow(
+                                        color: const Color(0xFF1B4E6C)
+                                            .withValues(alpha: 0.08),
+                                        blurRadius: 8,
+                                        offset: const Offset(0, 3),
+                                      ),
+                                    ],
                                   ),
                                   child: const Icon(
                                     Icons.refresh_rounded,
@@ -421,21 +441,43 @@ class _RekapitulasiTransaksiPageState extends State<RekapitulasiTransaksiPage> {
                                   ),
                                 ),
                               ),
-                              const SizedBox(width: 8),
-                              GestureDetector(
-                                onTap: () => Navigator.pushReplacementNamed(
-                                    context, '/admin-profile'),
-                                child: Container(
-                                  width: 38,
-                                  height: 38,
-                                  decoration: const BoxDecoration(
-                                    color: Color(0xFF3B82F6),
-                                    shape: BoxShape.circle,
-                                  ),
-                                  child: const Icon(
-                                    Icons.person,
-                                    color: Colors.white,
-                                    size: 22,
+                              const SizedBox(width: 10),
+                              Tooltip(
+                                message: 'Profil Admin',
+                                child: GestureDetector(
+                                  onTap: () => Navigator.pushReplacementNamed(
+                                      context, '/admin-profile'),
+                                  child: Container(
+                                    width: 42,
+                                    height: 42,
+                                    decoration: BoxDecoration(
+                                      shape: BoxShape.circle,
+                                      gradient: const LinearGradient(
+                                        begin: Alignment.topLeft,
+                                        end: Alignment.bottomRight,
+                                        colors: [
+                                          Color(0xFF1F3A6E),
+                                          Color(0xFF338CA8),
+                                        ],
+                                      ),
+                                      border: Border.all(
+                                        color: Colors.white,
+                                        width: 2.2,
+                                      ),
+                                      boxShadow: [
+                                        BoxShadow(
+                                          color: const Color(0xFF1B4E6C)
+                                              .withValues(alpha: 0.16),
+                                          blurRadius: 10,
+                                          offset: const Offset(0, 3),
+                                        ),
+                                      ],
+                                    ),
+                                    child: const Icon(
+                                      Icons.support_agent_rounded,
+                                      color: Colors.white,
+                                      size: 22,
+                                    ),
                                   ),
                                 ),
                               ),
@@ -444,7 +486,6 @@ class _RekapitulasiTransaksiPageState extends State<RekapitulasiTransaksiPage> {
                         ],
                       ),
                       const SizedBox(height: 16),
-                      // Kolom Pencarian
                       Container(
                         padding: const EdgeInsets.symmetric(horizontal: 16),
                         decoration: BoxDecoration(
@@ -452,8 +493,8 @@ class _RekapitulasiTransaksiPageState extends State<RekapitulasiTransaksiPage> {
                           borderRadius: BorderRadius.circular(16),
                           boxShadow: [
                             BoxShadow(
-                              color:
-                                  const Color(0xFF1B4E6C).withOpacity(0.04),
+                              color: const Color(0xFF1B4E6C)
+                                  .withValues(alpha: 0.04),
                               blurRadius: 10,
                               offset: const Offset(0, 4),
                             ),
@@ -481,7 +522,6 @@ class _RekapitulasiTransaksiPageState extends State<RekapitulasiTransaksiPage> {
                   ),
                 ),
 
-                // Card Periode Transaksi
                 Padding(
                   padding: const EdgeInsets.symmetric(horizontal: 20),
                   child: Container(
@@ -491,7 +531,8 @@ class _RekapitulasiTransaksiPageState extends State<RekapitulasiTransaksiPage> {
                       borderRadius: BorderRadius.circular(20),
                       boxShadow: [
                         BoxShadow(
-                          color: const Color(0xFF1B4E6C).withOpacity(0.05),
+                          color:
+                              const Color(0xFF1B4E6C).withValues(alpha: 0.05),
                           blurRadius: 12,
                           offset: const Offset(0, 4),
                         ),
@@ -646,7 +687,6 @@ class _RekapitulasiTransaksiPageState extends State<RekapitulasiTransaksiPage> {
 
                 const SizedBox(height: 14),
 
-                // Card Ringkasan (Total Pendapatan & Jumlah Transaksi)
                 Padding(
                   padding: const EdgeInsets.symmetric(horizontal: 20),
                   child: Row(
@@ -655,7 +695,8 @@ class _RekapitulasiTransaksiPageState extends State<RekapitulasiTransaksiPage> {
                         child: Container(
                           padding: const EdgeInsets.all(16),
                           decoration: BoxDecoration(
-                            color: const Color(0xFF93C5FD).withOpacity(0.6),
+                            color:
+                                const Color(0xFF93C5FD).withValues(alpha: 0.6),
                             borderRadius: BorderRadius.circular(18),
                           ),
                           child: Column(
@@ -696,7 +737,8 @@ class _RekapitulasiTransaksiPageState extends State<RekapitulasiTransaksiPage> {
                         child: Container(
                           padding: const EdgeInsets.all(16),
                           decoration: BoxDecoration(
-                            color: const Color(0xFF93C5FD).withOpacity(0.6),
+                            color:
+                                const Color(0xFF93C5FD).withValues(alpha: 0.6),
                             borderRadius: BorderRadius.circular(18),
                           ),
                           child: Column(
@@ -736,7 +778,6 @@ class _RekapitulasiTransaksiPageState extends State<RekapitulasiTransaksiPage> {
 
                 const SizedBox(height: 14),
 
-                // Grafik Pendapatan
                 Padding(
                   padding: const EdgeInsets.symmetric(horizontal: 20),
                   child: Container(
@@ -746,7 +787,8 @@ class _RekapitulasiTransaksiPageState extends State<RekapitulasiTransaksiPage> {
                       borderRadius: BorderRadius.circular(20),
                       boxShadow: [
                         BoxShadow(
-                          color: const Color(0xFF1B4E6C).withOpacity(0.05),
+                          color:
+                              const Color(0xFF1B4E6C).withValues(alpha: 0.05),
                           blurRadius: 12,
                           offset: const Offset(0, 4),
                         ),
@@ -811,8 +853,8 @@ class _RekapitulasiTransaksiPageState extends State<RekapitulasiTransaksiPage> {
                                   size: const Size(double.infinity, 118),
                                   painter: _RevenueChartPainter(
                                     values: chartPoints
-                                        .map((e) => (e['value'] as int)
-                                            .toDouble())
+                                        .map((e) =>
+                                            (e['value'] as int).toDouble())
                                         .toList(),
                                     maxValue: safeMax.toDouble(),
                                   ),
@@ -843,7 +885,6 @@ class _RekapitulasiTransaksiPageState extends State<RekapitulasiTransaksiPage> {
 
                 const SizedBox(height: 16),
 
-                // Daftar Transaksi
                 Padding(
                   padding: const EdgeInsets.symmetric(horizontal: 20),
                   child: Column(
@@ -899,10 +940,11 @@ class _RekapitulasiTransaksiPageState extends State<RekapitulasiTransaksiPage> {
                           ),
                         )
                       else
-                        ...transactions.map((order) {
+                        ...transactions.map((raw) {
+                          final order = Map.from(raw as Map);
                           final dt = order['_parsedDate'] as DateTime?;
-                          final total =
-                              _formatRupiah(order['_numericTotal'] as int? ?? 0);
+                          final total = _formatRupiah(
+                              order['_numericTotal'] as int? ?? 0);
                           return Padding(
                             padding: const EdgeInsets.only(bottom: 8),
                             child: _buildTransactionItem(
@@ -946,7 +988,7 @@ class _RekapitulasiTransaksiPageState extends State<RekapitulasiTransaksiPage> {
           borderRadius: BorderRadius.circular(16),
           boxShadow: [
             BoxShadow(
-              color: const Color(0xFF1B4E6C).withOpacity(0.03),
+              color: const Color(0xFF1B4E6C).withValues(alpha: 0.03),
               blurRadius: 8,
               offset: const Offset(0, 3),
             ),
@@ -1098,8 +1140,8 @@ class _RevenueChartPainter extends CustomPainter {
           begin: Alignment.topCenter,
           end: Alignment.bottomCenter,
           colors: [
-            const Color(0xFF38BDF8).withOpacity(0.32),
-            const Color(0xFF38BDF8).withOpacity(0.0),
+            const Color(0xFF38BDF8).withValues(alpha: 0.32),
+            const Color(0xFF38BDF8).withValues(alpha: 0.0),
           ],
         ).createShader(Rect.fromLTWH(0, 0, size.width, size.height));
 
