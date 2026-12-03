@@ -17,6 +17,7 @@ class AdminOrderModel {
   final String id;
   final String customerName;
   final String orderDate;
+  final DateTime? createdAt;
   final String pickupMethod;
   final String deliveryMethod;
   String rawServiceName;
@@ -33,6 +34,7 @@ class AdminOrderModel {
     required this.id,
     required this.customerName,
     required this.orderDate,
+    this.createdAt,
     required this.pickupMethod,
     required this.deliveryMethod,
     required this.rawServiceName,
@@ -51,12 +53,12 @@ class AdminOrderModel {
     final String speed = (map['speed'] ?? 'Reguler').toString();
     final String treatment = (map['treatment'] ?? 'Cuci Saja').toString();
     final String detergent =
-    (map['detergent_name'] ?? 'Standar / Bawa Sendiri').toString();
+        (map['detergent_name'] ?? 'Standar / Bawa Sendiri').toString();
     final String perfume =
-    (map['perfume_name'] ?? 'Standar / Bawa Sendiri').toString();
+        (map['perfume_name'] ?? 'Standar / Bawa Sendiri').toString();
     final String pickup = (map['pickup_method'] ?? 'Penjemputan').toString();
     final String delivery =
-    (map['delivery_method'] ?? 'Diantar Kurir').toString();
+        (map['delivery_method'] ?? 'Diantar Kurir').toString();
     final String schedule = (map['pickup_schedule'] ?? '-').toString();
     final String address = (map['address'] ?? '-').toString();
 
@@ -64,8 +66,8 @@ class AdminOrderModel {
     final int parsedWeight = (map['weight_or_qty'] is num)
         ? (map['weight_or_qty'] as num).round()
         : int.tryParse(
-        (map['weight_or_qty'] ?? (isKiloan ? '7' : '1')).toString()) ??
-        (isKiloan ? 7 : 1);
+                (map['weight_or_qty'] ?? (isKiloan ? '7' : '1')).toString()) ??
+            (isKiloan ? 7 : 1);
 
     final String defaultStatus = pickup.toLowerCase().contains('antar sendiri')
         ? 'Pesanan Masuk'
@@ -79,9 +81,11 @@ class AdminOrderModel {
     final String formattedPrice = _formatRupiah(totalInt);
 
     String formattedDate = '-';
+    DateTime? parsedCreatedAt;
     if (map['created_at'] != null) {
       final dt = DateTime.tryParse(map['created_at'].toString())?.toLocal();
       if (dt != null) {
+        parsedCreatedAt = dt;
         const months = [
           'Januari',
           'Februari',
@@ -99,12 +103,12 @@ class AdminOrderModel {
         final hour = dt.hour.toString().padLeft(2, '0');
         final minute = dt.minute.toString().padLeft(2, '0');
         formattedDate =
-        '${dt.day} ${months[dt.month - 1]} ${dt.year}, $hour:$minute WIB';
+            '${dt.day} ${months[dt.month - 1]} ${dt.year}, $hour:$minute WIB';
       }
     }
 
     final int effectiveQty =
-    isKiloan ? parsedWeight : (parsedWeight > 0 ? parsedWeight : 1);
+        isKiloan ? parsedWeight : (parsedWeight > 0 ? parsedWeight : 1);
     final bool locked = status != 'Penjemputan' &&
         status != 'Pesanan Masuk' &&
         status != 'Konfirmasi Harga' &&
@@ -118,6 +122,7 @@ class AdminOrderModel {
       id: orderCode,
       customerName: custName,
       orderDate: formattedDate,
+      createdAt: parsedCreatedAt,
       pickupMethod: pickup,
       deliveryMethod: delivery,
       rawServiceName: serviceName,
@@ -263,17 +268,31 @@ class _ManageOrdersPageState extends State<ManageOrdersPage> {
   );
 
   String _activeFilter = 'Semua';
+  String _sortBy = 'newest';
   final TextEditingController _searchController = TextEditingController();
   final ScrollController _filterScrollController = ScrollController();
   final ScrollController _listScrollController = ScrollController();
   String _searchQuery = '';
 
   bool _isLoading = true;
+  bool _isBulkProcessing = false;
   List _orders = [];
+
+  // Menyimpan dbId pesanan yang dicentang untuk aksi massal (lanjut / hapus)
+  final Set<String> _selectedOrderIds = <String>{};
 
   final List _topPriorityOrderIds = [];
   final Set _highlightedOrderIds = {};
   final Map _highlightTimers = {};
+
+  static const Map<String, String> _sortOptions = {
+    'newest': 'Terbaru',
+    'oldest': 'Terlama',
+    'schedule_asc': 'Jadwal Terdekat',
+    'price_desc': 'Harga Tertinggi',
+    'price_asc': 'Harga Terendah',
+    'customer_asc': 'Nama Pelanggan (A-Z)',
+  };
 
   static const List _filterChips = [
     'Semua',
@@ -342,6 +361,44 @@ class _ManageOrdersPageState extends State<ManageOrdersPage> {
     return int.tryParse((val ?? '').toString()) ?? fallback;
   }
 
+  DateTime? _parseIndonesianSchedule(String raw) {
+    final cleaned = raw.trim();
+    if (cleaned.isEmpty || cleaned == '-') return null;
+
+    const monthMap = <String, int>{
+      'januari': 1,
+      'februari': 2,
+      'maret': 3,
+      'april': 4,
+      'mei': 5,
+      'juni': 6,
+      'juli': 7,
+      'agustus': 8,
+      'september': 9,
+      'oktober': 10,
+      'november': 11,
+      'desember': 12,
+    };
+
+    final match = RegExp(
+      r'(\d{1,2})\s+([A-Za-z]+)\s+(\d{4})(?:,\s*(\d{1,2}):(\d{2}))?',
+    ).firstMatch(cleaned);
+    if (match == null) return DateTime.tryParse(cleaned);
+
+    final day = int.tryParse(match.group(1) ?? '');
+    final month = monthMap[(match.group(2) ?? '').toLowerCase()];
+    final year = int.tryParse(match.group(3) ?? '');
+    final hour = int.tryParse(match.group(4) ?? '0') ?? 0;
+    final minute = int.tryParse(match.group(5) ?? '0') ?? 0;
+
+    if (day == null || month == null || year == null) return null;
+    return DateTime(year, month, day, hour, minute);
+  }
+
+  bool _canAdvanceOrder(AdminOrderModel order) {
+    return order.status != 'Selesai' && order.status != 'Dibatalkan';
+  }
+
   bool _skipsIroning(AdminOrderModel order) {
     final serviceLower = order.rawServiceName.toLowerCase();
     final treatmentLower = order.summary.pengerjaan.toLowerCase().trim();
@@ -352,7 +409,7 @@ class _ManageOrdersPageState extends State<ManageOrdersPage> {
 
   String _nextStatusAfterWashingAndDrying(AdminOrderModel order) {
     final bool isDelivery =
-    order.deliveryMethod.toLowerCase().contains('diantar kurir');
+        order.deliveryMethod.toLowerCase().contains('diantar kurir');
     return isDelivery ? 'Pengantaran' : 'Menunggu Pengambilan';
   }
 
@@ -503,13 +560,16 @@ class _ManageOrdersPageState extends State<ManageOrdersPage> {
       final dataList = List.from(response);
       if (!mounted) return;
       final List parsed = [];
+      final Set<String> validIds = <String>{};
       for (final row in dataList) {
-        parsed.add(
-          AdminOrderModel.fromMap(Map<String, dynamic>.from(row as Map)),
-        );
+        final model =
+            AdminOrderModel.fromMap(Map<String, dynamic>.from(row as Map));
+        parsed.add(model);
+        validIds.add(model.dbId);
       }
       setState(() {
         _orders = parsed;
+        _selectedOrderIds.removeWhere((id) => !validIds.contains(id));
         _isLoading = false;
       });
     } catch (e) {
@@ -536,7 +596,7 @@ class _ManageOrdersPageState extends State<ManageOrdersPage> {
         'order_code': order.id,
         'title': newStatus,
         'message':
-        'Status pesanan ${order.id} (${order.summary.jenisLaundry}) diperbarui menjadi $newStatus.',
+            'Status pesanan ${order.id} (${order.summary.jenisLaundry}) diperbarui menjadi $newStatus.',
         'is_read': false,
       });
     } catch (_) {}
@@ -569,19 +629,50 @@ class _ManageOrdersPageState extends State<ManageOrdersPage> {
       results.add(o);
     }
 
-    if (_topPriorityOrderIds.isNotEmpty && results.length > 1) {
+    if (results.length > 1) {
       results.sort((a, b) {
         final orderA = a as AdminOrderModel;
         final orderB = b as AdminOrderModel;
-        final int idxA = _topPriorityOrderIds.indexOf(orderA.dbId);
-        final int idxB = _topPriorityOrderIds.indexOf(orderB.dbId);
 
-        if (idxA != -1 && idxB != -1) {
-          return idxA.compareTo(idxB);
+        // Prioritas utama untuk kartu yang baru saja dimajukan tahapnya
+        if (_topPriorityOrderIds.isNotEmpty) {
+          final int idxA = _topPriorityOrderIds.indexOf(orderA.dbId);
+          final int idxB = _topPriorityOrderIds.indexOf(orderB.dbId);
+          if (idxA != -1 && idxB != -1) return idxA.compareTo(idxB);
+          if (idxA != -1) return -1;
+          if (idxB != -1) return 1;
         }
-        if (idxA != -1) return -1;
-        if (idxB != -1) return 1;
-        return 0;
+
+        switch (_sortBy) {
+          case 'oldest':
+            final dtA =
+                orderA.createdAt ?? DateTime.fromMillisecondsSinceEpoch(0);
+            final dtB =
+                orderB.createdAt ?? DateTime.fromMillisecondsSinceEpoch(0);
+            return dtA.compareTo(dtB);
+          case 'schedule_asc':
+            final schA = _parseIndonesianSchedule(orderA.summary.jadwal);
+            final schB = _parseIndonesianSchedule(orderB.summary.jadwal);
+            if (schA != null && schB != null) return schA.compareTo(schB);
+            if (schA != null) return -1;
+            if (schB != null) return 1;
+            return 0;
+          case 'price_desc':
+            return orderB.numericPrice.compareTo(orderA.numericPrice);
+          case 'price_asc':
+            return orderA.numericPrice.compareTo(orderB.numericPrice);
+          case 'customer_asc':
+            return orderA.customerName
+                .toLowerCase()
+                .compareTo(orderB.customerName.toLowerCase());
+          case 'newest':
+          default:
+            final dtA =
+                orderA.createdAt ?? DateTime.fromMillisecondsSinceEpoch(0);
+            final dtB =
+                orderB.createdAt ?? DateTime.fromMillisecondsSinceEpoch(0);
+            return dtB.compareTo(dtA);
+        }
       });
     }
 
@@ -627,6 +718,7 @@ class _ManageOrdersPageState extends State<ManageOrdersPage> {
       if (!mounted) return;
       setState(() {
         order.status = nextStatus;
+        _selectedOrderIds.remove(order.dbId);
         if (order.status != 'Penjemputan' &&
             order.status != 'Pesanan Masuk' &&
             order.status != 'Konfirmasi Harga') {
@@ -665,11 +757,264 @@ class _ManageOrdersPageState extends State<ManageOrdersPage> {
     }
   }
 
+  Future<void> _advanceSelectedOrders(
+      List<AdminOrderModel> selectedOrders) async {
+    final List<AdminOrderModel> advanceableSelected =
+        selectedOrders.where(_canAdvanceOrder).toList();
+    if (advanceableSelected.isEmpty || _isBulkProcessing) return;
+
+    final bool? confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogCtx) => AlertDialog(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+        title: Text(
+          'Lanjutkan ${advanceableSelected.length} Pesanan?',
+          style: GoogleFonts.poppins(
+            fontSize: 15,
+            fontWeight: FontWeight.w700,
+            color: const Color(0xFF1F3A6E),
+          ),
+        ),
+        content: Text(
+          'Semua pesanan aktif yang dicentang (${advanceableSelected.length} pesanan) akan otomatis maju ke tahap berikutnya sekaligus.',
+          style: GoogleFonts.poppins(
+            fontSize: 12,
+            color: const Color(0xFF334155),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogCtx, false),
+            child: Text(
+              'Batal',
+              style: GoogleFonts.poppins(color: Colors.grey.shade700),
+            ),
+          ),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(
+              backgroundColor: const Color(0xFF1F3A6E),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(8),
+              ),
+            ),
+            onPressed: () => Navigator.pop(dialogCtx, true),
+            child: Text(
+              'Ya, Lanjutkan Semua',
+              style: GoogleFonts.poppins(
+                fontSize: 12,
+                fontWeight: FontWeight.w600,
+                color: Colors.white,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+
+    if (confirmed != true || !mounted) return;
+
+    setState(() => _isBulkProcessing = true);
+
+    int successCount = 0;
+    String? lastNextStatus;
+    final Set<String> distinctNextStatuses = <String>{};
+
+    try {
+      for (final order in advanceableSelected) {
+        final String nextStatus = _resolveNextStatus(order);
+        final Map<String, dynamic> updatePayload = {'status': nextStatus};
+        if (order.status == 'Menunggu Pembayaran') {
+          updatePayload['payment_status'] = 'Lunas';
+        }
+
+        await _supabase
+            .from('orders')
+            .update(updatePayload)
+            .eq('id', order.dbId);
+
+        await _sendStatusNotification(order, nextStatus);
+
+        order.status = nextStatus;
+        if (order.status != 'Penjemputan' &&
+            order.status != 'Pesanan Masuk' &&
+            order.status != 'Konfirmasi Harga') {
+          order.isPriceLocked = true;
+        }
+        _markOrderAsRecentlyAdvanced(order.dbId);
+        _selectedOrderIds.remove(order.dbId);
+
+        successCount++;
+        lastNextStatus = nextStatus;
+        distinctNextStatuses.add(nextStatus);
+      }
+
+      if (!mounted) return;
+      setState(() {
+        _isBulkProcessing = false;
+        if (distinctNextStatuses.length == 1 && lastNextStatus != null) {
+          _syncFilterToNextStatus(lastNextStatus);
+        } else {
+          _scrollOrderListToTop();
+        }
+      });
+
+      ScaffoldMessenger.of(context).hideCurrentSnackBar();
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          backgroundColor: const Color(0xFF16A34A),
+          duration: _snackBarDuration,
+          content: Text(
+            distinctNextStatuses.length == 1 && lastNextStatus != null
+                ? '$successCount pesanan berhasil dipindahkan ke tahap "$lastNextStatus"!'
+                : '$successCount pesanan berhasil dilanjutkan ke tahap berikutnya!',
+            style: GoogleFonts.poppins(fontSize: 12, color: Colors.white),
+          ),
+        ),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _isBulkProcessing = false);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          backgroundColor: Colors.red.shade700,
+          content: Text(
+            'Berhasil $successCount pesanan, terjadi kendala: $e',
+            style: GoogleFonts.poppins(fontSize: 12, color: Colors.white),
+          ),
+        ),
+      );
+    }
+  }
+
+  Future<bool> _deleteOrders(List<AdminOrderModel> targetOrders) async {
+    if (targetOrders.isEmpty || _isBulkProcessing) return false;
+
+    final bool isSingle = targetOrders.length == 1;
+    final String titleText = isSingle
+        ? 'Hapus Pesanan ${targetOrders.first.id}?'
+        : 'Hapus ${targetOrders.length} Pesanan Terpilih?';
+    final String bodyText = isSingle
+        ? 'Pesanan bodong ${targetOrders.first.id} (${targetOrders.first.customerName}) akan dihapus permanen dari database dan tidak dapat dikembalikan.'
+        : 'Sebanyak ${targetOrders.length} pesanan yang dicentang akan dihapus permanen dari database dan tidak dapat dikembalikan.';
+
+    final bool? confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogCtx) => AlertDialog(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+        title: Row(
+          children: [
+            Icon(Icons.delete_forever_rounded,
+                color: Colors.red.shade700, size: 22),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                titleText,
+                style: GoogleFonts.poppins(
+                  fontSize: 14.5,
+                  fontWeight: FontWeight.w700,
+                  color: Colors.red.shade800,
+                ),
+              ),
+            ),
+          ],
+        ),
+        content: Text(
+          bodyText,
+          style: GoogleFonts.poppins(
+            fontSize: 12,
+            color: const Color(0xFF334155),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogCtx, false),
+            child: Text(
+              'Batal',
+              style: GoogleFonts.poppins(color: Colors.grey.shade700),
+            ),
+          ),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(
+              backgroundColor: Colors.red.shade700,
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(8),
+              ),
+            ),
+            onPressed: () => Navigator.pop(dialogCtx, true),
+            child: Text(
+              isSingle ? 'Ya, Hapus' : 'Ya, Hapus Semua',
+              style: GoogleFonts.poppins(
+                fontSize: 12,
+                fontWeight: FontWeight.w600,
+                color: Colors.white,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+
+    if (confirmed != true || !mounted) return false;
+
+    setState(() => _isBulkProcessing = true);
+
+    int deletedCount = 0;
+    try {
+      for (final order in targetOrders) {
+        try {
+          await _supabase
+              .from('notifications')
+              .delete()
+              .eq('order_code', order.id);
+        } catch (_) {}
+
+        await _supabase.from('orders').delete().eq('id', order.dbId);
+
+        _orders.removeWhere((e) => (e as AdminOrderModel).dbId == order.dbId);
+        _selectedOrderIds.remove(order.dbId);
+        _topPriorityOrderIds.remove(order.dbId);
+        _highlightedOrderIds.remove(order.dbId);
+        deletedCount++;
+      }
+
+      if (!mounted) return true;
+      setState(() => _isBulkProcessing = false);
+
+      ScaffoldMessenger.of(context).hideCurrentSnackBar();
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          backgroundColor: Colors.red.shade700,
+          duration: _snackBarDuration,
+          content: Text(
+            isSingle
+                ? 'Pesanan ${targetOrders.first.id} berhasil dihapus dari database.'
+                : '$deletedCount pesanan bodong berhasil dihapus dari database.',
+            style: GoogleFonts.poppins(fontSize: 12, color: Colors.white),
+          ),
+        ),
+      );
+      return true;
+    } catch (e) {
+      if (!mounted) return false;
+      setState(() => _isBulkProcessing = false);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          backgroundColor: Colors.red.shade700,
+          content: Text(
+            'Gagal menghapus pesanan: $e',
+            style: GoogleFonts.poppins(fontSize: 12, color: Colors.white),
+          ),
+        ),
+      );
+      return false;
+    }
+  }
+
   int _resolveAddonPriceFromDb(
-      String rawLabel, {
-        required int multiplier,
-        required int fallback,
-      }) {
+    String rawLabel, {
+    required int multiplier,
+    required int fallback,
+  }) {
     final cleaned = rawLabel
         .replaceAll(RegExp(r'\s*\(.*?\)\s*'), '')
         .trim()
@@ -752,9 +1097,9 @@ class _ManageOrdersPageState extends State<ManageOrdersPage> {
         ? _bedCoverSizeList
         : (category == 'boneka' ? _bonekaSizeList : []);
     String selectedSizeName =
-    sizeOptions.isNotEmpty ? sizeOptions.first['name'].toString() : 'Sedang';
+        sizeOptions.isNotEmpty ? sizeOptions.first['name'].toString() : 'Sedang';
     int selectedSizePrice =
-    sizeOptions.isNotEmpty ? _toInt(sizeOptions.first['price']) : 0;
+        sizeOptions.isNotEmpty ? _toInt(sizeOptions.first['price']) : 0;
 
     if (sizeOptions.isNotEmpty) {
       for (final opt in sizeOptions) {
@@ -833,9 +1178,9 @@ class _ManageOrdersPageState extends State<ManageOrdersPage> {
               baseLineLabel = (lastInputWeight != null && lastInputWeight! < 7)
                   ? 'Kiloan ($lastInputWeight kg -> min. 7 kg x ${AdminOrderModel._formatRupiah(_kiloanRatePerKg)})'
                   : (lastInputWeight != null &&
-                  lastInputWeight != effectiveWeight.toDouble())
-                  ? 'Kiloan ($lastInputWeight kg -> bulat $effectiveWeight kg x ${AdminOrderModel._formatRupiah(_kiloanRatePerKg)})'
-                  : 'Kiloan ($effectiveWeight kg x ${AdminOrderModel._formatRupiah(_kiloanRatePerKg)})';
+                          lastInputWeight != effectiveWeight.toDouble())
+                      ? 'Kiloan ($lastInputWeight kg -> bulat $effectiveWeight kg x ${AdminOrderModel._formatRupiah(_kiloanRatePerKg)})'
+                      : 'Kiloan ($effectiveWeight kg x ${AdminOrderModel._formatRupiah(_kiloanRatePerKg)})';
             } else if (category == 'bedcover') {
               baseLineLabel = 'Bed Cover - $selectedSizeName (1 pcs)';
             } else if (category == 'boneka') {
@@ -972,7 +1317,7 @@ class _ManageOrdersPageState extends State<ManageOrdersPage> {
                           onChanged: (val) {
                             if (val == null) return;
                             final found = _satuanItemsList.firstWhere(
-                                  (e) => e['name'] == val,
+                              (e) => e['name'] == val,
                             );
                             setDialogState(() {
                               selectedSatuanName = val.toString();
@@ -1021,7 +1366,7 @@ class _ManageOrdersPageState extends State<ManageOrdersPage> {
                             )
                           else
                             ...addonItems.map(
-                                  (item) => _buildDialogBreakdownRow(
+                              (item) => _buildDialogBreakdownRow(
                                 item['label'].toString(),
                                 '+${AdminOrderModel._formatRupiah(_toInt(item['amount']))}',
                               ),
@@ -1074,7 +1419,7 @@ class _ManageOrdersPageState extends State<ManageOrdersPage> {
                   ),
                   onPressed: () async {
                     final digitsOnly =
-                    priceController.text.replaceAll(RegExp(r'[^0-9]'), '');
+                        priceController.text.replaceAll(RegExp(r'[^0-9]'), '');
                     final int parsedPrice = int.tryParse(digitsOnly) ?? 0;
 
                     if (parsedPrice <= 0) {
@@ -1094,7 +1439,7 @@ class _ManageOrdersPageState extends State<ManageOrdersPage> {
                     }
 
                     final int updatedWeight =
-                    category == 'kiloan' ? effectiveWeight : 1;
+                        category == 'kiloan' ? effectiveWeight : 1;
                     String updatedServiceName = order.rawServiceName;
                     if (category == 'bedcover') {
                       updatedServiceName = 'Bed Cover ($selectedSizeName)';
@@ -1128,6 +1473,7 @@ class _ManageOrdersPageState extends State<ManageOrdersPage> {
                             AdminOrderModel._formatRupiah(parsedPrice);
                         order.isPriceLocked = true;
                         order.status = 'Menunggu Pembayaran';
+                        _selectedOrderIds.remove(order.dbId);
                         _markOrderAsRecentlyAdvanced(order.dbId);
                         _syncFilterToNextStatus('Menunggu Pembayaran');
                       });
@@ -1176,10 +1522,10 @@ class _ManageOrdersPageState extends State<ManageOrdersPage> {
   }
 
   Widget _buildDialogBreakdownRow(
-      String label,
-      String value, {
-        bool isBold = false,
-      }) {
+    String label,
+    String value, {
+    bool isBold = false,
+  }) {
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 2),
       child: Row(
@@ -1215,10 +1561,10 @@ class _ManageOrdersPageState extends State<ManageOrdersPage> {
 
     showDialog(
       context: context,
-      builder: (context) {
+      builder: (detailDialogContext) {
         return AlertDialog(
           shape:
-          RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+              RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
           title: Text(
             'Detail Pesanan (${order.id})',
             style: GoogleFonts.poppins(
@@ -1275,13 +1621,13 @@ class _ManageOrdersPageState extends State<ManageOrdersPage> {
                           color: const Color(0xFF1F3A6E))),
                   const SizedBox(height: 4),
                   ...order.summary.biaya.map((item) => Padding(
-                    padding: const EdgeInsets.only(bottom: 2),
-                    child: Text(
-                      '${item.label}: ${item.amount}',
-                      style: GoogleFonts.poppins(
-                          fontSize: 11, color: Colors.grey.shade700),
-                    ),
-                  )),
+                        padding: const EdgeInsets.only(bottom: 2),
+                        child: Text(
+                          '${item.label}: ${item.amount}',
+                          style: GoogleFonts.poppins(
+                              fontSize: 11, color: Colors.grey.shade700),
+                        ),
+                      )),
                   const Divider(height: 16),
                   Row(
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -1300,9 +1646,31 @@ class _ManageOrdersPageState extends State<ManageOrdersPage> {
               ),
             ),
           ),
+          actionsAlignment: MainAxisAlignment.spaceBetween,
           actions: [
+            TextButton.icon(
+              onPressed: () async {
+                final deleted = await _deleteOrders([order]);
+                if (deleted && detailDialogContext.mounted) {
+                  Navigator.pop(detailDialogContext);
+                }
+              },
+              icon: Icon(
+                Icons.delete_outline_rounded,
+                size: 16,
+                color: Colors.red.shade700,
+              ),
+              label: Text(
+                'Hapus Pesanan',
+                style: GoogleFonts.poppins(
+                  fontSize: 11.5,
+                  fontWeight: FontWeight.w600,
+                  color: Colors.red.shade700,
+                ),
+              ),
+            ),
             TextButton(
-              onPressed: () => Navigator.pop(context),
+              onPressed: () => Navigator.pop(detailDialogContext),
               child: Text('Tutup',
                   style: GoogleFonts.poppins(color: const Color(0xFF1F3A6E))),
             ),
@@ -1312,9 +1680,220 @@ class _ManageOrdersPageState extends State<ManageOrdersPage> {
     );
   }
 
+  Widget _buildSortDropdown() {
+    return Container(
+      height: 34,
+      padding: const EdgeInsets.symmetric(horizontal: 10),
+      decoration: BoxDecoration(
+        color: const Color(0xFFF1F5F9),
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(color: const Color(0xFFCBD5E1)),
+      ),
+      child: DropdownButtonHideUnderline(
+        child: DropdownButton<String>(
+          value: _sortBy,
+          icon: const Icon(
+            Icons.sort_rounded,
+            size: 16,
+            color: Color(0xFF1F3A6E),
+          ),
+          style: GoogleFonts.poppins(
+            fontSize: 11.5,
+            fontWeight: FontWeight.w600,
+            color: const Color(0xFF1F3A6E),
+          ),
+          dropdownColor: Colors.white,
+          borderRadius: BorderRadius.circular(10),
+          items: _sortOptions.entries.map((entry) {
+            return DropdownMenuItem<String>(
+              value: entry.key,
+              child: Text(entry.value),
+            );
+          }).toList(),
+          onChanged: (val) {
+            if (val == null || val == _sortBy) return;
+            setState(() {
+              _sortBy = val;
+              _topPriorityOrderIds.clear();
+            });
+            _scrollOrderListToTop();
+          },
+        ),
+      ),
+    );
+  }
+
+  Widget _buildBulkSelectionBar(List<AdminOrderModel> visibleOrderModels) {
+    final List<AdminOrderModel> selectedVisibleOrders = visibleOrderModels
+        .where((o) => _selectedOrderIds.contains(o.dbId))
+        .toList();
+    final List<AdminOrderModel> advanceableSelected =
+        selectedVisibleOrders.where(_canAdvanceOrder).toList();
+    final int selectedCount = selectedVisibleOrders.length;
+    final bool allSelected = visibleOrderModels.isNotEmpty &&
+        selectedCount == visibleOrderModels.length;
+
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+      decoration: const BoxDecoration(
+        color: Colors.white,
+        border: Border(
+          bottom: BorderSide(color: Color(0xFFE2E8F0), width: 1),
+        ),
+      ),
+      child: Wrap(
+        alignment: WrapAlignment.spaceBetween,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        runSpacing: 8,
+        spacing: 8,
+        children: [
+          InkWell(
+            onTap: _isBulkProcessing
+                ? null
+                : () {
+                    setState(() {
+                      if (allSelected) {
+                        for (final o in visibleOrderModels) {
+                          _selectedOrderIds.remove(o.dbId);
+                        }
+                      } else {
+                        for (final o in visibleOrderModels) {
+                          _selectedOrderIds.add(o.dbId);
+                        }
+                      }
+                    });
+                  },
+            borderRadius: BorderRadius.circular(8),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(vertical: 4, horizontal: 2),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  SizedBox(
+                    width: 22,
+                    height: 22,
+                    child: Checkbox(
+                      value: allSelected,
+                      tristate: selectedCount > 0 && !allSelected,
+                      activeColor: const Color(0xFF1F3A6E),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(5),
+                      ),
+                      onChanged: _isBulkProcessing
+                          ? null
+                          : (_) {
+                              setState(() {
+                                if (allSelected) {
+                                  for (final o in visibleOrderModels) {
+                                    _selectedOrderIds.remove(o.dbId);
+                                  }
+                                } else {
+                                  for (final o in visibleOrderModels) {
+                                    _selectedOrderIds.add(o.dbId);
+                                  }
+                                }
+                              });
+                            },
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Text(
+                    allSelected
+                        ? 'Batal Pilih (${visibleOrderModels.length})'
+                        : 'Pilih Semua (${visibleOrderModels.length})',
+                    style: GoogleFonts.poppins(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                      color: const Color(0xFF1F3A6E),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (selectedCount > 0) ...[
+                if (advanceableSelected.isNotEmpty)
+                  ElevatedButton.icon(
+                    onPressed: _isBulkProcessing
+                        ? null
+                        : () => _advanceSelectedOrders(advanceableSelected),
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: const Color(0xFF1F3A6E),
+                      elevation: 0,
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 12, vertical: 8),
+                    ),
+                    icon: _isBulkProcessing
+                        ? const SizedBox(
+                            width: 13,
+                            height: 13,
+                            child: CircularProgressIndicator(
+                              strokeWidth: 2,
+                              color: Colors.white,
+                            ),
+                          )
+                        : const Icon(
+                            Icons.done_all_rounded,
+                            size: 15,
+                            color: Colors.white,
+                          ),
+                    label: Text(
+                      _isBulkProcessing
+                          ? 'Memproses...'
+                          : 'Lanjut Semua (${advanceableSelected.length}) ->',
+                      style: _cardActionBtnStyle,
+                    ),
+                  ),
+                if (advanceableSelected.isNotEmpty) const SizedBox(width: 8),
+                OutlinedButton.icon(
+                  onPressed: _isBulkProcessing
+                      ? null
+                      : () => _deleteOrders(selectedVisibleOrders),
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: Colors.red.shade700,
+                    side: BorderSide(color: Colors.red.shade300),
+                    backgroundColor: const Color(0xFFFEF2F2),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: 10, vertical: 8),
+                  ),
+                  icon: Icon(
+                    Icons.delete_outline_rounded,
+                    size: 15,
+                    color: Colors.red.shade700,
+                  ),
+                  label: Text(
+                    'Hapus ($selectedCount)',
+                    style: GoogleFonts.poppins(
+                      fontSize: 11,
+                      fontWeight: FontWeight.w600,
+                      color: Colors.red.shade700,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 8),
+              ],
+              _buildSortDropdown(),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final visibleOrders = _getFilteredOrders();
+    final List<AdminOrderModel> visibleOrderModels =
+        visibleOrders.map((e) => e as AdminOrderModel).toList();
 
     return Scaffold(
       backgroundColor: const Color(0xFFF7FBFD),
@@ -1357,7 +1936,7 @@ class _ManageOrdersPageState extends State<ManageOrdersPage> {
                 filled: true,
                 fillColor: Colors.white,
                 contentPadding:
-                const EdgeInsets.symmetric(vertical: 0, horizontal: 16),
+                    const EdgeInsets.symmetric(vertical: 0, horizontal: 16),
                 border: OutlineInputBorder(
                   borderRadius: BorderRadius.circular(24),
                   borderSide: BorderSide.none,
@@ -1384,10 +1963,13 @@ class _ManageOrdersPageState extends State<ManageOrdersPage> {
                       selectedColor: const Color(0xFF1F3A6E),
                       backgroundColor: Colors.white,
                       labelStyle:
-                      isSelected ? _chipSelectedStyle : _chipUnselectedStyle,
+                          isSelected ? _chipSelectedStyle : _chipUnselectedStyle,
                       onSelected: (selected) {
                         if (selected) {
-                          setState(() => _activeFilter = filterLabel);
+                          setState(() {
+                            _activeFilter = filterLabel;
+                            _selectedOrderIds.clear();
+                          });
                         }
                       },
                     ),
@@ -1396,47 +1978,49 @@ class _ManageOrdersPageState extends State<ManageOrdersPage> {
               ),
             ),
           ),
+          if (!_isLoading && visibleOrderModels.isNotEmpty)
+            _buildBulkSelectionBar(visibleOrderModels),
           Expanded(
             child: _isLoading
                 ? const Center(
-              child: CircularProgressIndicator(color: Color(0xFF1F3A6E)),
-            )
+                    child: CircularProgressIndicator(color: Color(0xFF1F3A6E)),
+                  )
                 : RefreshIndicator(
-              onRefresh: () async {
-                await _fetchOrders();
-                await _fetchPricingReferences();
-              },
-              color: const Color(0xFF1F3A6E),
-              child: visibleOrders.isEmpty
-                  ? ListView(
-                children: [
-                  SizedBox(
-                    height:
-                    MediaQuery.of(context).size.height * 0.5,
-                    child: Center(
-                      child: Text(
-                        'Tidak ada pesanan yang sesuai',
-                        style: _emptyStateStyle,
-                      ),
-                    ),
+                    onRefresh: () async {
+                      await _fetchOrders();
+                      await _fetchPricingReferences();
+                    },
+                    color: const Color(0xFF1F3A6E),
+                    child: visibleOrders.isEmpty
+                        ? ListView(
+                            children: [
+                              SizedBox(
+                                height:
+                                    MediaQuery.of(context).size.height * 0.5,
+                                child: Center(
+                                  child: Text(
+                                    'Tidak ada pesanan yang sesuai',
+                                    style: _emptyStateStyle,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          )
+                        : ListView.builder(
+                            controller: _listScrollController,
+                            cacheExtent: 500,
+                            padding: const EdgeInsets.all(16),
+                            itemCount: visibleOrders.length,
+                            itemBuilder: (context, index) {
+                              final order =
+                                  visibleOrders[index] as AdminOrderModel;
+                              return KeyedSubtree(
+                                key: ValueKey(order.dbId),
+                                child: _buildAdminOrderCard(order),
+                              );
+                            },
+                          ),
                   ),
-                ],
-              )
-                  : ListView.builder(
-                controller: _listScrollController,
-                cacheExtent: 500,
-                padding: const EdgeInsets.all(16),
-                itemCount: visibleOrders.length,
-                itemBuilder: (context, index) {
-                  final order =
-                  visibleOrders[index] as AdminOrderModel;
-                  return KeyedSubtree(
-                    key: ValueKey(order.dbId),
-                    child: _buildAdminOrderCard(order),
-                  );
-                },
-              ),
-            ),
           ),
         ],
       ),
@@ -1445,6 +2029,8 @@ class _ManageOrdersPageState extends State<ManageOrdersPage> {
 
   Widget _buildAdminOrderCard(AdminOrderModel order) {
     final bool isHighlighted = _highlightedOrderIds.contains(order.dbId);
+    final bool canAdvance = _canAdvanceOrder(order);
+    final bool isChecked = _selectedOrderIds.contains(order.dbId);
 
     String buttonText = 'Lanjut Tahap Berikutnya ->';
     if (order.status == 'Penjemputan') {
@@ -1461,18 +2047,25 @@ class _ManageOrdersPageState extends State<ManageOrdersPage> {
     final TextStyle statusStyle = order.status == 'Selesai'
         ? _cardStatusDoneStyle
         : order.status == 'Dibatalkan'
-        ? _cardStatusCancelStyle
-        : _cardStatusDefaultStyle;
+            ? _cardStatusCancelStyle
+            : _cardStatusDefaultStyle;
 
     return Container(
       margin: const EdgeInsets.only(bottom: 16),
       decoration: BoxDecoration(
-        color: isHighlighted ? const Color(0xFFF0F9FF) : Colors.white,
+        color: isChecked
+            ? const Color(0xFFEFF6FF)
+            : isHighlighted
+                ? const Color(0xFFF0F9FF)
+                : Colors.white,
         borderRadius: BorderRadius.circular(14),
         border: Border.all(
-          color:
-          isHighlighted ? const Color(0xFF0284C7) : const Color(0xFFCBD5E1),
-          width: isHighlighted ? 1.6 : 1.0,
+          color: isChecked
+              ? const Color(0xFF1F3A6E)
+              : isHighlighted
+                  ? const Color(0xFF0284C7)
+                  : const Color(0xFFCBD5E1),
+          width: (isChecked || isHighlighted) ? 1.6 : 1.0,
         ),
       ),
       child: Column(
@@ -1483,29 +2076,56 @@ class _ManageOrdersPageState extends State<ManageOrdersPage> {
             child: Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
-                Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
+                Row(
                   children: [
-                    Text(
-                      order.id,
-                      style: _cardIdStyle,
+                    SizedBox(
+                      width: 22,
+                      height: 22,
+                      child: Checkbox(
+                        value: isChecked,
+                        activeColor: const Color(0xFF1F3A6E),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(5),
+                        ),
+                        onChanged: _isBulkProcessing
+                            ? null
+                            : (val) {
+                                setState(() {
+                                  if (val == true) {
+                                    _selectedOrderIds.add(order.dbId);
+                                  } else {
+                                    _selectedOrderIds.remove(order.dbId);
+                                  }
+                                });
+                              },
+                      ),
                     ),
-                    const SizedBox(height: 1),
-                    Text(
-                      order.orderDate,
-                      style: _cardDateStyle,
+                    const SizedBox(width: 10),
+                    Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          order.id,
+                          style: _cardIdStyle,
+                        ),
+                        const SizedBox(height: 1),
+                        Text(
+                          order.orderDate,
+                          style: _cardDateStyle,
+                        ),
+                      ],
                     ),
                   ],
                 ),
                 Container(
                   padding:
-                  const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                      const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
                   decoration: BoxDecoration(
                     color: order.status == 'Selesai'
                         ? const Color(0xFFDCFCE7)
                         : order.status == 'Dibatalkan'
-                        ? const Color(0xFFFEE2E2)
-                        : const Color(0xFFE3EEF3),
+                            ? const Color(0xFFFEE2E2)
+                            : const Color(0xFFE3EEF3),
                     borderRadius: BorderRadius.circular(20),
                   ),
                   child: Text(
@@ -1568,7 +2188,7 @@ class _ManageOrdersPageState extends State<ManageOrdersPage> {
                     shape: RoundedRectangleBorder(
                         borderRadius: BorderRadius.circular(8)),
                     padding:
-                    const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                        const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
                   ),
                   child: Text(
                     'Detail Pesanan',
@@ -1587,8 +2207,7 @@ class _ManageOrdersPageState extends State<ManageOrdersPage> {
                             padding: const EdgeInsets.symmetric(horizontal: 8)),
                       ),
                     const SizedBox(width: 6),
-                    if (order.status != 'Selesai' &&
-                        order.status != 'Dibatalkan')
+                    if (canAdvance)
                       ElevatedButton(
                         onPressed: () => _advanceStatus(order),
                         style: ElevatedButton.styleFrom(
